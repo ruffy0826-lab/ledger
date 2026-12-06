@@ -173,7 +173,7 @@ function build(state, ui, money, hid, debt) {
   }).join('')}</ul><p class="an-note">兩個月都只算到 ${today} 號，比較才公平。合計：${money(curTo)} vs ${money(prevTo)}。</p>` : '<p class="an-empty">本月與上月都沒有支出。</p>';
 
   // ---------- 最大幾筆支出 ----------
-  const big = [...RE].sort((a, b) => b.amount - a.amount).slice(0, 5);
+  const big = RE.filter(t => t.amount > 0).sort((a, b) => b.amount - a.amount).slice(0, 5);
   const bigCard = big.length ? card('最大的 5 筆支出', `<ul class="an-list an-big">${big.map(t => `<li><span class="an-big-l"><span>${esc(String(t.note || '').trim() || t.category)}</span><small>${+t.date.slice(5, 7)}/${+t.date.slice(8)}・${esc(t.category)}</small></span><span class="an-d">${money(t.amount)}</span></li>`).join('')}</ul>` +
     `<p class="an-note">這 5 筆合計佔近 ${N} 個月支出的 ${Math.round(big.reduce((s, t) => s + t.amount, 0) / exp * 100)}%。</p>`) : '';
 

@@ -64,6 +64,9 @@
 .ledger__btn { padding: .6rem 1rem; font: inherit; color: inherit; background: transparent; border: 1px solid var(--l-line); border-radius: .5rem; cursor: pointer; }
 .ledger__btn--primary { color: var(--l-on-accent); background: var(--l-accent); border-color: var(--l-accent); font-weight: 600; }
 .ledger__form .ledger__btn { grid-column: 1 / -1; }
+.ledger__check { grid-column: 1 / -1; display: flex; align-items: center; gap: .5rem; color: var(--l-muted); font-size: .85rem; }
+.ledger__check input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--l-income); }
+.ledger__check[hidden] { display: none; }
 .ledger__link { padding: .25rem 0; font: inherit; font-size: .875rem; color: var(--l-accent); background: none; border: 0; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 
 /* 記錄 */

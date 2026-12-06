@@ -162,7 +162,7 @@ async function restore(file) {
   try { d = migrate(JSON.parse(await file.text())); } catch (e) { return alert(e instanceof SyntaxError ? '這不是有效的備份檔。' : e.message); }
   const valid = new Map();
   for (const t of d.transactions) {
-    if (t && typeof t.id === 'string' && TYPES.includes(t.type) && Number(t.amount) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && typeof t.category === 'string')
+    if (t && typeof t.id === 'string' && TYPES.includes(t.type) && (Number(t.amount) > 0 || (t.type === 'expense' && Number(t.amount) < 0)) && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && typeof t.category === 'string')
       valid.set(t.id, { id: t.id, type: t.type, amount: Number(t.amount), accountId: t.accountId, toAccountId: t.toAccountId, ...(t.personId ? { personId: String(t.personId) } : {}), ...(t.loanId ? { loanId: String(t.loanId), payId: String(t.payId || ''), regular: !!t.regular, extra: !!t.extra } : {}), ...(t.installId ? { installId: String(t.installId), idx: Number(t.idx) } : {}), category: t.category, date: t.date, time: /^\d{2}:\d{2}$/.test(t.time) ? t.time : '', note: String(t.note || ''), createdAt: t.createdAt || 0 });
   }
   const skipped = d.transactions.length - valid.size, cur = ledger.getState();

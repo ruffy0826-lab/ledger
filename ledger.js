@@ -144,6 +144,7 @@ const SKELETON = `
         <p class="ledger__hint ledger__field--wide" data-r="debtHint" hidden></p>
         <label class="ledger__field" data-r="catWrap"><span>分類</span><select name="category"></select></label>
         <div class="ledger__catadd ledger__field--wide" data-r="catNew" hidden><input name="newcat" type="text" maxlength="12" placeholder="新分類名稱" aria-label="新分類名稱" autocomplete="off"><button class="ledger__btn ledger__btn--primary" type="button" data-act="cat-new-save">新增</button><button class="ledger__btn" type="button" data-act="cat-new-cancel">取消</button></div>
+        <label class="ledger__check" data-r="refundWrap"><input type="checkbox" name="refund"><span>這筆是退款／刷退（從支出扣掉）</span></label>
         <label class="ledger__field"><span>日期</span><input name="date" type="date"></label>
         <label class="ledger__field"><span>時間</span><input name="time" type="time"></label>
         <div class="ledger__chips" data-r="noteChips" role="group" aria-label="常用備註" hidden></div>
@@ -335,7 +336,7 @@ export function createLedger(root, options = {}) {
   };
 
   // ---------- 對外 API ----------
-  function clean({ type: ty, amount, accountId, toAccountId, personId, category, date, time = '', note = '' }) {
+  function clean({ type: ty, amount, accountId, toAccountId, personId, category, date, time = '', note = '', refund = false }) {
     amount = round2(Number(amount));
     if (!TYPES.includes(ty)) throw new Error('type 必須是 expense、income、transfer、lend、advance、collect、borrow 或 payback');
     if (!(amount > 0)) throw new Error('請輸入大於 0 的金額。');
@@ -351,6 +352,8 @@ export function createLedger(root, options = {}) {
     if (!DEBT[ty]) personId = undefined;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('請選擇日期。');
     if (time && !/^\d{2}:\d{2}$/.test(time)) throw new Error('時間格式不正確。');
+    // 退款＝負數的支出：分類支出、預算、帳戶（信用卡）餘額都會自動扣回來
+    if (refund && ty === 'expense') amount = -amount;
     const out = { type: ty, amount, accountId, toAccountId, category, date, time, note: String(note).trim().slice(0, 60) };
     if (personId) out.personId = personId;
     return out;
@@ -656,7 +659,7 @@ export function createLedger(root, options = {}) {
         const detail = !open ? '' : tx.length
           ? `<ul class="ledger__cat-tx">${tx.map(t => `<li class="ledger__tx"><time datetime="${t.date}">${t.date.slice(5).replaceAll('-', '/')}${t.time ? `<small>${t.time}</small>` : ''}</time>` +
             `<button type="button" class="ledger__tx-main" data-act="edit" data-id="${esc(t.id)}" aria-label="編輯 ${esc(t.note || c)} ${money(t.amount)}"><span>${esc(t.note || c)}</span><small class="ledger__muted">${esc(accName(t.accountId))}</small></button>` +
-            `<span class="ledger__num is-expense">−${money(t.amount)}</span></li>`).join('')}</ul>`
+            `<span class="ledger__num is-${t.amount < 0 ? 'income' : 'expense'}">${t.amount < 0 ? '+' : '−'}${money(Math.abs(t.amount))}</span></li>`).join('')}</ul>`
           : '<p class="ledger__empty">本月這個分類沒有支出。</p>';
         return `<li class="ledger__cat is-${b.level}${open ? ' is-open' : ''}"><button type="button" class="ledger__cat-btn" data-act="cat-open" data-cat="${esc(c)}" aria-expanded="${open}">` +
           `<div class="ledger__cat-top"><span>${esc(c)}</span><span class="ledger__num">${money(s)}${b.budget ? ` <small>/ ${money(b.budget)}</small>` : ''}<i class="ledger__chev" aria-hidden="true"></i></span></div>` +
@@ -714,10 +717,10 @@ export function createLedger(root, options = {}) {
             head = `<li class="ledger__day"><span>${(q ? t.date.slice(2) : t.date.slice(5)).replaceAll('-', '/')} 週${'日一二三四五六'[d.getDay()]}</span>${spent ? `<span>支出 <b>${money(spent)}</b></span>` : ''}</li>`;
           }
           const sub = t.type === 'transfer' ? `${accName(t.accountId)} → ${accName(t.toAccountId)}` : DEBT[t.type] ? `${personName(t.personId)} · ${accName(t.accountId)}` : t.type === 'loanprin' ? `${loanName(t.loanId)} · ${accName(t.accountId)}` : accName(t.accountId);
-          const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '−' : '';
+          const rf = t.type === 'expense' && t.amount < 0, sign = t.type === 'income' || rf ? '+' : t.type === 'expense' ? '−' : '';
           return head + `<li class="ledger__tx"><time datetime="${t.date}${t.time ? 'T' + t.time : ''}">${t.time || '–'}</time>` +
-            `<button type="button" class="ledger__tx-main" data-act="edit" data-id="${esc(t.id)}" aria-label="編輯 ${esc(t.category)} ${money(t.amount)}"><span>${esc(t.category)}</span><small class="ledger__muted">${esc(sub)}${t.note ? ' · ' + esc(t.note) : ''}</small></button>` +
-            `<span class="ledger__num is-${DEBT[t.type] || t.type === 'loanprin' ? 'transfer' : t.type}">${sign}${money(t.amount)}</span>` +
+            `<button type="button" class="ledger__tx-main" data-act="edit" data-id="${esc(t.id)}" aria-label="編輯 ${esc(t.category)} ${money(t.amount)}"><span>${esc(t.category)}${rf ? '<em class="ledger__todo">退款</em>' : ''}</span><small class="ledger__muted">${esc(sub)}${t.note ? ' · ' + esc(t.note) : ''}</small></button>` +
+            `<span class="ledger__num is-${DEBT[t.type] || t.type === 'loanprin' ? 'transfer' : rf ? 'income' : t.type}">${sign}${money(Math.abs(t.amount))}</span>` +
             `<span class="ledger__hw"><button class="ledger__x" type="button" data-act="remove" data-id="${esc(t.id)}" aria-label="刪除 ${esc(t.category)} ${money(t.amount)}">×</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span></li>`;
         }).join('')}</ul>`
         : `<p class="ledger__empty">${q ? '找不到符合的記錄。' : '這個月還沒有記錄。在上方新增第一筆。'}</p>`);
@@ -749,9 +752,9 @@ export function createLedger(root, options = {}) {
     return out;
   }
   const txRow = (t, a) => {
-    const pay = t.type === 'transfer' && t.toAccountId === a.id, neg = pay || t.type === 'income';
-    const label = pay ? `繳款（${esc(accName(t.accountId))}）` : t.type === 'transfer' ? `轉出 → ${esc(accName(t.toAccountId))}` : esc(t.category);
-    return `<li><time>${t.date.slice(5).replace('-', '/')}${t.time ? ' ' + t.time : ''}</time><span>${label}${t.note ? `<small class="ledger__muted"> · ${esc(t.note)}</small>` : ''}</span><span class="ledger__num${neg ? ' is-income' : ''}">${neg ? '−' : ''}${money(t.amount)}</span></li>`;
+    const pay = t.type === 'transfer' && t.toAccountId === a.id, neg = pay || t.type === 'income' || (t.type === 'expense' && t.amount < 0);
+    const label = pay ? `繳款（${esc(accName(t.accountId))}）` : t.type === 'transfer' ? `轉出 → ${esc(accName(t.toAccountId))}` : esc(t.category) + (t.type === 'expense' && t.amount < 0 ? ' 退款' : '');
+    return `<li><time>${t.date.slice(5).replace('-', '/')}${t.time ? ' ' + t.time : ''}</time><span>${label}${t.note ? `<small class="ledger__muted"> · ${esc(t.note)}</small>` : ''}</span><span class="ledger__num${neg ? ' is-income' : ''}">${neg ? '−' : ''}${money(Math.abs(t.amount))}</span></li>`;
   };
   function cardBlock(a) {
     const c = cardInfo(a), pct = c.limit ? Math.min(c.ratio, 1) * 100 : 0;
@@ -974,7 +977,7 @@ export function createLedger(root, options = {}) {
   }
   function syncForm() {
     const f = $('form'), tr = type === 'transfer', db = type === 'debt', cat = type === 'expense' || type === 'income';
-    $('catWrap').hidden = !cat; $('toWrap').hidden = !tr;
+    $('catWrap').hidden = !cat; $('toWrap').hidden = !tr; $('refundWrap').hidden = type !== 'expense'; if (type !== 'expense') f.refund.checked = false;
     $('debtWrap').hidden = !db; $('personWrap').hidden = !db; $('debtHint').hidden = !db;
     $('personNew').hidden = true; $('catNew').hidden = true;
     $('accLabel').textContent = tr ? '轉出帳戶' : db ? (INFLOW.has(f.debtKind.value) ? '入帳帳戶' : '付款帳戶') : '帳戶';
@@ -1012,13 +1015,13 @@ export function createLedger(root, options = {}) {
       f.category.value = t.category;
     }
     f.account.value = t.accountId; if (t.toAccountId) f.toAccount.value = t.toAccountId;
-    f.amount.value = t.amount; f.date.value = t.date; f.time.value = t.time || ''; f.note.value = t.note || ''; renderCal();
+    f.amount.value = Math.abs(t.amount); f.refund.checked = t.type === 'expense' && t.amount < 0; f.date.value = t.date; f.time.value = t.time || ''; f.note.value = t.note || ''; renderCal();
     $('submit').textContent = '儲存修改'; $('cancel').hidden = false; f.classList.add('is-editing'); renderNoteChips();
     showError(''); f.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
   function endEdit() {
     const f = $('form');
-    editId = null; f.amount.value = ''; f.note.value = ''; f.time.value = nowTime();
+    editId = null; f.amount.value = ''; f.refund.checked = false; f.note.value = ''; f.time.value = nowTime();
     $('submit').textContent = '新增記錄'; $('cancel').hidden = true; f.classList.remove('is-editing'); renderNoteChips();
   }
 
@@ -1154,11 +1157,11 @@ export function createLedger(root, options = {}) {
       if (document.activeElement === f.newcat) return saveCatInline();
       if (!ready) return showError('資料載入中，請稍候。');
       try {
-        const input = { type: type === 'debt' ? f.debtKind.value : type, personId: f.person.value, amount: f.amount.value, accountId: f.account.value, toAccountId: f.toAccount.value, category: f.category.value, date: f.date.value, time: f.time.value, note: f.note.value };
+        const input = { type: type === 'debt' ? f.debtKind.value : type, personId: f.person.value, amount: f.amount.value, accountId: f.account.value, toAccountId: f.toAccount.value, category: f.category.value, date: f.date.value, time: f.time.value, note: f.note.value, refund: f.refund.checked };
         if (!editId && !overpayOk(input)) return;
         const wasEdit = !!editId;
         if (editId) { updateTransaction(editId, input); endEdit(); } else addTransaction(input);
-        f.amount.value = ''; f.note.value = ''; f.time.value = nowTime(); showError(''); renderNoteChips();
+        f.amount.value = ''; f.refund.checked = false; f.note.value = ''; f.time.value = nowTime(); showError(''); renderNoteChips();
         feedback(wasEdit ? '已儲存修改' : '已記錄', $('submit'));
         f.amount.focus();
       } catch (err) { showError(err.message); }
