@@ -97,6 +97,10 @@ body:not([data-tab="accounts"]) [data-r="accounts"] { display: none; }
 .ledger__num.is-transfer { color: var(--sub); }
 .ledger__btn--danger { color: var(--red); }
 [data-r="accounts"] .ledger__sum { margin: 0; }
+[data-r="accounts"] .ledger__sum dd small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; }
+.ledger__net { display: flex; justify-content: space-between; align-items: baseline; margin: -8px 0 20px; padding: 12px 16px; border-radius: 12px; background: var(--card); color: var(--sub); font-size: 13px; letter-spacing: .04em; }
+.ledger__net b { color: var(--text); font-size: 16px; font-weight: 400; letter-spacing: 0; }
+.ledger__net b.is-neg { color: var(--l-over, #d93a3a); }
 .ledger__gt { margin: 20px 4px 8px; font-size: 13px; font-weight: 400; letter-spacing: .06em; color: var(--sub); }
 .ledger__acclist { padding: 0 20px !important; border-radius: 16px; background: var(--card); }
 .ledger__accrow { display: flex; align-items: center; gap: 12px; border-bottom: .5px solid var(--sep); }

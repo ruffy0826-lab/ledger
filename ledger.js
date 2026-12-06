@@ -813,9 +813,17 @@ export function createLedger(root, options = {}) {
     const pb = state.people.map(p => personBal(p.id)), recv = round2(pb.filter(x => x > 0).reduce((s, x) => s + x, 0)), owe = round2(0 - pb.filter(x => x < 0).reduce((s, x) => s + x, 0));
     const loansRem = round2(state.loans.reduce((s, l) => s + loanRem(l), 0)), instsRem = round2(state.installs.reduce((s, p) => s + p.amount * instLeft(p), 0)), other = round2(owe + loansRem + instsRem);
     const net = round2(assets + recv - debt - other);
+    // 現金存款和投資分開顯示：存款是隨時能用的錢，投資市值每天漲跌，混在一起看不出真正能花多少
+    const cash = round2(bal.filter(x => ['cash', 'bank', 'ewallet'].includes(x.a.kind)).reduce((s, x) => s + x.b, 0));
+    const inv = bal.filter(x => x.a.kind === 'invest'), invVal = round2(inv.reduce((s, x) => s + worth(x), 0)), invCost = round2(inv.reduce((s, x) => s + x.b, 0));
+    const invPl = round2(invVal - invCost), invPct = invCost > 0 ? ` (${invPl >= 0 ? '+' : ''}${(invPl / invCost * 100).toFixed(1)}%)` : '';
+    const plHtml = inv.length && invPl ? `<small class="ledger__pl ${invPl > 0 ? 'is-up' : 'is-down'}">${masked ? '•••••' : `${invPl > 0 ? '+' : '−'}${nf.format(Math.abs(invPl))}${invPct}`}</small>` : '';
     const seg = `<div class="ledger__seg" role="group" aria-label="切換">` + [['acc', '帳戶'], ['ppl', '往來'], ['loan', '貸款']].map(([v, n]) => `<button type="button" data-act="view" data-v="${v}" aria-pressed="${view === v}">${n}</button>`).join('') + `</div>`;
     $('accounts').innerHTML = seg +
-      `<dl class="ledger__sum"><div class="ledger__bal"><dt>淨資產</dt><dd class="${net < 0 ? 'is-neg' : ''}">${money(net)}</dd></div><div><dt>資產${recv ? '（含應收）' : ''}</dt><dd>${money(round2(assets + recv))}</dd></div><div><dt>負債${other ? '（含貸款・應付）' : ''}</dt><dd>${money(round2(debt + other))}</dd></div></dl>` +
+      `<dl class="ledger__sum"><div class="ledger__bal"><dt>現金・存款</dt><dd class="${cash < 0 ? 'is-neg' : ''}">${money(cash)}</dd></div>` +
+      (inv.length ? `<div><dt>投資市值</dt><dd>${money(invVal)}${plHtml}</dd></div>` : '') + (recv ? `<div><dt>應收（往來）</dt><dd>${money(recv)}</dd></div>` : '') +
+      `<div><dt>負債${other ? '（含貸款・應付）' : ''}</dt><dd>${money(round2(debt + other))}</dd></div></dl>` +
+      `<p class="ledger__net"><span>總資產（淨值）</span><b class="${net < 0 ? 'is-neg' : ''}">${money(net)}</b></p>` +
       (view === 'ppl' ? renderPeople(recv, owe) : view === 'loan' ? renderLoans() : `<div class="ledger__sec-head"><h3>我的帳戶</h3>${f ? '' : '<button class="ledger__link" type="button" data-act="acc-new">新增帳戶</button>'}</div>${form}${groups}`);
     $('accounts').querySelectorAll('[data-pct]').forEach(el => { el.style.width = el.dataset.pct + '%'; });
   }
