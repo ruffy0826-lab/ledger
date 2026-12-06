@@ -925,8 +925,21 @@ export function createLedger(root, options = {}) {
   function pplFormHtml(id, name) {
     return `<form class="ledger__catadd" data-form="person" data-id="${esc(id)}" novalidate><input name="pname" type="text" maxlength="20" value="${esc(name)}" placeholder="對象名稱（家人、朋友、公司…）" aria-label="對象名稱" autocomplete="off"><span class="ledger__hw"><button class="ledger__btn ledger__btn--primary" type="submit">${id ? '儲存' : '新增'}</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span><button class="ledger__btn" type="button" data-act="ppl-formcancel">取消</button></form><p class="ledger__error" data-ppl-error role="alert"></p>`;
   }
+  // 借出／代墊 由舊到新依序被「收回」抵掉；借入 由舊到新依序被「還款」抵掉（先進先出）。結清時全部算已收／已還
+  function settleOf(pid) {
+    const tx = state.transactions.filter(t => t.personId === pid && DEBT[t.type]).sort((x, y) => x.date.localeCompare(y.date) || (x.time || '').localeCompare(y.time || '') || (x.createdAt || 0) - (y.createdAt || 0));
+    const done = new Map(), all = Math.abs(personBal(pid)) < 0.005;
+    const run = (owe, pay) => {
+      let pool = round2(tx.filter(t => t.type === pay).reduce((s, t) => s + t.amount, 0));
+      for (const t of tx.filter(t => owe.includes(t.type))) { const got = all ? t.amount : Math.min(t.amount, pool); pool = round2(pool - got); done.set(t.id, round2(got)); }
+    };
+    run(['lend', 'advance'], 'collect'); run(['borrow'], 'payback');
+    return done;
+  }
   function personDetail(p) {
     const b = personBal(p.id), tx = state.transactions.filter(t => t.personId === p.id).sort((x, y) => y.date.localeCompare(x.date) || (y.time || '').localeCompare(x.time || '') || (y.createdAt || 0) - (x.createdAt || 0));
+    const got = settleOf(p.id);
+    const mark = t => { if (!got.has(t.id)) return ''; const g = got.get(t.id), w = t.type === 'borrow' ? '還' : '收'; return g >= t.amount - 0.005 ? `<em class="ledger__done">✓ 已${w}</em>` : g > 0 ? `<em class="ledger__part">已${w} ${money(g)}</em>` : `<em class="ledger__todo">未${w}</em>`; };
     const status = b > 0 ? `對方欠我 <b>${money(b)}</b>` : b < 0 ? `我欠對方 <b>${money(-b)}</b>` : '已結清';
     const btn = (kind, label, primary) => `<span class="ledger__hw"><button type="button" class="ledger__btn${primary ? ' ledger__btn--primary' : ''}" data-act="ppl-act" data-kind="${kind}" data-id="${esc(p.id)}">${label}</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span>`;
     return `<div class="ledger__sec-head"><button class="ledger__link" type="button" data-act="ppl-back">‹ 往來</button><span class="ledger__links"><button class="ledger__link" type="button" data-act="ppl-rename" data-id="${esc(p.id)}">改名</button>` +
@@ -935,8 +948,8 @@ export function createLedger(root, options = {}) {
       `<div class="ledger__actions">${b > 0 ? btn('collect', '收回', true) : b < 0 ? btn('payback', '還款', true) : ''}${btn(b < 0 ? 'borrow' : 'lend', b < 0 ? '再借入' : '再借出', b === 0)}${btn('advance', '代墊')}</div>` +
       `<label class="ledger__field"><span>預計${b < 0 ? '還款' : '收回'}日（選填，到期前 3 天提醒）</span><input type="date" data-pdue="${esc(p.id)}" value="${esc(p.dueDate || '')}"></label></div>` +
       `<div class="ledger__sec-head"><h3>往來記錄</h3><small class="ledger__muted">${tx.length} 筆</small></div>` +
-      (tx.length ? `<ul>${tx.map(t => `<li class="ledger__tx"><time>${t.date.slice(2).replaceAll('-', '/')}${t.time ? `<small>${t.time}</small>` : ''}</time>` +
-        `<button type="button" class="ledger__tx-main" data-act="edit" data-id="${esc(t.id)}"><span>${DEBT[t.type]}</span><small class="ledger__muted">${esc(accName(t.accountId))}${t.note ? ' · ' + esc(t.note) : ''}</small></button>` +
+      (tx.length ? `<ul>${tx.map(t => `<li class="ledger__tx${got.has(t.id) && got.get(t.id) >= t.amount - 0.005 ? ' is-settled' : ''}"><time>${t.date.slice(2).replaceAll('-', '/')}${t.time ? `<small>${t.time}</small>` : ''}</time>` +
+        `<button type="button" class="ledger__tx-main" data-act="edit" data-id="${esc(t.id)}"><span>${DEBT[t.type]}${mark(t)}</span><small class="ledger__muted">${esc(accName(t.accountId))}${t.note ? ' · ' + esc(t.note) : ''}</small></button>` +
         `<span class="ledger__num is-transfer">${money(t.amount)}</span><span class="ledger__hw"><button class="ledger__x" type="button" data-act="remove" data-id="${esc(t.id)}" aria-label="刪除">×</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span></li>`).join('')}</ul>` : '<p class="ledger__empty">還沒有記錄。</p>');
   }
 

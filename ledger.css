@@ -70,6 +70,11 @@
 .ledger__tx { display: grid; grid-template-columns: 3rem 1fr auto 2rem; gap: .5rem; align-items: center; padding: .6rem 0; border-bottom: 1px solid var(--l-line); }
 .ledger__tx time { color: var(--l-muted); font-size: .85rem; }
 .ledger__tx-main { display: grid; min-width: 0; padding: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
+.ledger__done, .ledger__part, .ledger__todo { margin-left: .4rem; padding: .05rem .4rem; font-size: .75rem; font-style: normal; font-weight: 600; border-radius: 999px; vertical-align: .1em; }
+.ledger__done { color: var(--l-income); background: color-mix(in srgb, var(--l-income) 14%, transparent); }
+.ledger__part { color: var(--l-warn); background: color-mix(in srgb, var(--l-warn) 14%, transparent); }
+.ledger__todo { color: var(--l-muted); background: color-mix(in srgb, var(--l-muted) 14%, transparent); }
+.ledger__tx.is-settled time, .ledger__tx.is-settled .ledger__num, .ledger__tx.is-settled small { opacity: .55; }
 .ledger__tx small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ledger__num { font-weight: 600; white-space: nowrap; }
 .ledger__num small { font-weight: 400; color: var(--l-muted); }
