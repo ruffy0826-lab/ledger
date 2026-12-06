@@ -191,7 +191,7 @@ export function createLedger(root, options = {}) {
   const nf = new Intl.NumberFormat(opt.locale, { style: 'currency', currency: opt.currency, minimumFractionDigits: 0, maximumFractionDigits: 0 });
   let masked = !!opt.masked;
   const money = n => (masked ? '•••••' : nf.format(n));
-  // 價格：GitHub Actions 每小時更新 prices 分支上的 prices.json（台股・美股收盤價、加密貨幣現價，全部已換成台幣）；離線時用上次抓到的
+  // 價格：GitHub Actions 每 30 分鐘更新 prices 分支上的 prices.json（台股・美股收盤價、加密貨幣現價，全部已換成台幣）；離線時用上次抓到的
   let quotes = (() => { try { return JSON.parse(localStorage.getItem(QUOTES_KEY)) || null; } catch { return null; } })();
   let quotesAt = 0;
   const loadQuotes = () => {
@@ -793,7 +793,7 @@ export function createLedger(root, options = {}) {
       `<div class="ledger__acc-invest" data-invest${invest ? '' : ' hidden'}>` +
       `<label class="ledger__field ledger__field--wide"><span>持股（自動算市值）</span><textarea name="holdings" rows="3" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="一行一檔：代號 數量&#10;0050 570&#10;VOO 3&#10;BTC 0.05">${esc((f.holdings || []).map(h => `${h.mkt ? { tw: '台', us: '美', crypto: '幣' }[h.mkt] + ' ' : ''}${h.code} ${h.shares}`).join('\n'))}</textarea></label>` +
       `<label class="ledger__field ledger__field--wide"><span>目前市值（手動，沒填持股時才用）</span><input name="mvalue" type="number" min="0" step="any" inputmode="decimal" value="${Number.isFinite(f.value) ? f.value : ''}" placeholder="例如基金、海外股票"></label>` +
-      `<p class="ledger__hint ledger__field--wide">買進＝從銀行「轉帳」到這個帳戶，賣出＝轉回銀行；股利可記成收入。帳面餘額就是投入本金。填了持股，市值會自動更新：台股、美股用最近收盤價，加密貨幣每小時更新，美股和幣價自動換成台幣${quotes?.updated ? `（價格更新於 ${esc(stamp(quotes.updated))}）` : ''}。美股和幣代號撞名時，前面加「美」或「幣」，例如「幣 SOL 2」。買賣後記得改數量。${Number.isFinite(f.value) && f.valueDate ? `手動市值上次更新：${esc(f.valueDate)}` : ''}</p></div>` +
+      `<p class="ledger__hint ledger__field--wide">買進＝從銀行「轉帳」到這個帳戶，賣出＝轉回銀行；股利可記成收入。帳面餘額就是投入本金。填了持股，市值會自動更新：台股、美股用最近收盤價，加密貨幣每 30 分鐘更新，美股和幣價自動換成台幣${quotes?.updated ? `（價格更新於 ${esc(stamp(quotes.updated))}）` : ''}。美股和幣代號撞名時，前面加「美」或「幣」，例如「幣 SOL 2」。買賣後記得改數量。${Number.isFinite(f.value) && f.valueDate ? `手動市值上次更新：${esc(f.valueDate)}` : ''}</p></div>` +
       `<p class="ledger__error" data-acc-error role="alert"></p>` +
       `<div class="ledger__actions"><span class="ledger__hw"><button class="ledger__btn ledger__btn--primary" type="submit">儲存</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span><button class="ledger__btn" type="button" data-act="acc-cancel">取消</button>` +
       `${f.id ? `<button class="ledger__btn ledger__btn--danger" type="button" data-act="acc-delete" data-id="${esc(f.id)}">刪除</button>` : ''}</div></form>`;

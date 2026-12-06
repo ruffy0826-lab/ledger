@@ -1,5 +1,5 @@
 // 抓台股（上市＋上櫃）、美股（含 ETF）、加密貨幣價格，全部換成台幣，寫到 prices.json
-// 由 .github/workflows/prices.yml 每小時執行，結果推到 prices 分支，App 從 raw.githubusercontent.com 讀
+// 由 .github/workflows/prices.yml 每 30 分鐘執行，結果推到 prices 分支，App 從 raw.githubusercontent.com 讀
 import { writeFileSync } from 'node:fs';
 
 const UA = { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', Accept: 'application/json, text/plain, */*' };
