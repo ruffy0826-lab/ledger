@@ -489,6 +489,14 @@ body[data-tab="accounts"] .ledger__cal { display: none; }
 #pin-lock { position: fixed; inset: 0; z-index: 200; display: grid; place-content: center; gap: 16px; padding: 24px; background: var(--bg); color: var(--text); text-align: center; }
 #pin-lock input { width: 12rem; min-height: 52px; margin-inline: auto; border: 1px solid var(--sep); border-radius: 12px; background: var(--fill); color: var(--text); font: inherit; font-size: 24px; text-align: center; letter-spacing: .5em; }
 #pin-lock .ledger__error { color: var(--red); font-size: 14px; min-height: 1.2em; }
+/* PIN 設定：輸入框獨佔一列全寬，「設定 PIN 碼」是獨立一列的 row-btn，
+   不再和輸入框擠在同一列——舊寫法裡 input 預設 size=20 會在窄螢幕把
+   「設定」按鈕擠出 .group（overflow:hidden）之外，看不見也點不到。 */
+.group > .pin-new-row { display: block; padding: 12px 20px; }
+.pin-new-row #pin-new { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; border: 0; background: var(--fill); border-radius: 12px; color: var(--text); font: inherit; text-align: center; letter-spacing: .5em; }
+#pin-msg:empty { display: none; }
+#pin-msg.is-error { color: var(--red); }
+#pin-msg.is-ok { color: var(--green); }
 .group .danger { color: var(--red); }
 
 /* 每週備份提醒視窗 */

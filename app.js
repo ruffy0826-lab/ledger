@@ -308,6 +308,41 @@ async function hashPin(pin) {
 }
 function pinIsSet() { try { return !!localStorage.getItem(PIN_KEY); } catch { return false; } }
 function updatePinStatus() { const el = $('#pin-status'); if (el) el.textContent = pinIsSet() ? '已設定 PIN 碼（開啟 App 時要先輸入）' : '尚未設定 PIN 碼'; }
+// PIN 的回饋不用 alert()：在 iOS PWA／裝置瀏覽器實測 alert 沒跳出來，
+// 用畫面上的 inline 訊息才一定看得到。
+function setPinMsg(text, kind) {
+  const el = $('#pin-msg'); if (!el) return;
+  el.textContent = text || '';
+  el.classList.toggle('is-error', kind === 'error');
+  el.classList.toggle('is-ok', kind === 'ok');
+}
+// PIN 的確認不用 confirm()：原生 confirm 在某些瀏覽器／自動化環境會被直接取消，
+// 導致「移除」按了卻沒反應。做法和 ledger.js 刪除記錄用的自訂 <dialog> 一樣，
+// 用 .ledger-confirm 的樣式（已在 app.css），按鈕直接 resolve，不依賴 close 事件。
+let pinDlgEl = null, pinConfirmFinish = null;
+function pinConfirm({ title = '確認', text = '', okText = '確定', danger = true } = {}) {
+  if (!pinDlgEl) {
+    pinDlgEl = document.createElement('dialog');
+    pinDlgEl.className = 'ledger-confirm';
+    pinDlgEl.innerHTML = '<h2></h2><p></p><button type="button" class="lc-go"></button><button type="button" class="lc-later">取消</button>';
+    document.body.append(pinDlgEl);
+    // Esc 或點 backdrop 關掉對話框也算取消，不要讓 promise 永遠等不到回應
+    pinDlgEl.addEventListener('close', () => { if (pinConfirmFinish) pinConfirmFinish(false); });
+  }
+  if (pinDlgEl.open) { try { pinDlgEl.close(); } catch {} }
+  pinDlgEl.querySelector('h2').textContent = title;
+  pinDlgEl.querySelector('p').textContent = text;
+  const go = pinDlgEl.querySelector('.lc-go');
+  go.textContent = okText; go.classList.toggle('is-danger', !!danger);
+  return new Promise(res => {
+    let done = false;
+    const finish = v => { if (done) return; done = true; pinConfirmFinish = null; try { pinDlgEl.close(); } catch {} res(v); };
+    pinConfirmFinish = finish;
+    go.onclick = () => finish(true);
+    pinDlgEl.querySelector('.lc-later').onclick = () => finish(false);
+    if (pinDlgEl.showModal) pinDlgEl.showModal(); else pinDlgEl.setAttribute('open', '');
+  });
+}
 async function tryUnlock() {
   const v = $('#pin-input').value.trim();
   if (v.length !== 4) { $('#pin-error').textContent = '請輸入 4 位數 PIN 碼。'; return; }
@@ -317,23 +352,27 @@ async function tryUnlock() {
 }
 $('#pin-unlock').onclick = tryUnlock;
 $('#pin-input').addEventListener('keydown', e => { if (e.key === 'Enter') tryUnlock(); });
-$('#pin-set').onclick = async () => {
+async function setPin() {
   const v = $('#pin-new').value.trim();
-  if (!/^\d{4}$/.test(v)) return alert('PIN 碼必須是 4 位數字。');
-  try { localStorage.setItem(PIN_KEY, await hashPin(v)); } catch {}
-  $('#pin-new').value = ''; updatePinStatus(); alert('PIN 碼已設定。下次開啟 App 時要先輸入。');
-};
-$('#pin-remove').onclick = () => {
-  if (!pinIsSet()) return alert('目前沒有設定 PIN 碼。');
-  if (!confirm('確定要移除 PIN 鎖嗎？')) return;
+  if (!/^\d{4}$/.test(v)) { setPinMsg('PIN 碼必須是 4 位數字，請重新輸入。', 'error'); $('#pin-new').focus(); return; }
+  let hash;
+  try { hash = await hashPin(v); } catch { setPinMsg('無法儲存 PIN 碼，請再試一次。', 'error'); return; }
+  try { localStorage.setItem(PIN_KEY, hash); } catch { setPinMsg('無法儲存 PIN 碼，請再試一次。', 'error'); return; }
+  $('#pin-new').value = ''; updatePinStatus(); setPinMsg('PIN 碼已設定。下次開啟 App 時要先輸入。', 'ok');
+}
+$('#pin-set').onclick = setPin;
+$('#pin-new').addEventListener('keydown', e => { if (e.key === 'Enter') setPin(); });
+$('#pin-remove').onclick = async () => {
+  if (!pinIsSet()) { setPinMsg('目前沒有設定 PIN 碼。', 'error'); return; }
+  if (!await pinConfirm({ title: '移除 PIN 鎖？', text: '移除後，開啟 App 就不再需要輸入 PIN 碼。', okText: '移除', danger: true })) return;
   try { localStorage.removeItem(PIN_KEY); } catch {}
-  updatePinStatus(); alert('已移除 PIN 鎖。');
+  updatePinStatus(); setPinMsg('已移除 PIN 鎖。', 'ok');
 };
 $('#pin-forgot').onclick = async () => {
-  if (!confirm('忘記 PIN 碼只能清除全部資料後重設。確定要清除全部資料嗎？')) return;
+  if (!await pinConfirm({ title: '忘記 PIN 碼？', text: '忘記 PIN 碼只能清除全部資料後重設。確定要清除全部資料嗎？', okText: '清除全部資料', danger: true })) return;
   await wipeAll();
   try { localStorage.removeItem(PIN_KEY); } catch {}
-  $('#pin-lock').hidden = true; updatePinStatus(); alert('已清除全部資料，PIN 鎖也已移除。');
+  $('#pin-lock').hidden = true; updatePinStatus(); setPinMsg('已清除全部資料，PIN 鎖也已移除。', 'ok');
 };
 if (pinIsSet()) { $('#pin-lock').hidden = false; setTimeout(() => $('#pin-input').focus(), 100); }
 

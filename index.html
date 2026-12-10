@@ -72,9 +72,11 @@
     <h2 class="gt">PIN 鎖（本機簡易鎖）</h2>
     <div class="group">
       <div><span id="pin-status">尚未設定 PIN 碼</span></div>
-      <div><input id="pin-new" type="password" inputmode="numeric" maxlength="4" placeholder="4 位數 PIN 碼" aria-label="新的 PIN 碼" style="flex:1;min-height:44px;border:0;background:var(--fill);border-radius:12px;color:var(--text);font:inherit;text-align:center;letter-spacing:.5em"><button class="row-btn" id="pin-set" type="button" style="flex:none;width:auto">設定</button></div>
+      <div class="pin-new-row"><input id="pin-new" type="password" inputmode="numeric" maxlength="4" placeholder="4 位數 PIN 碼" aria-label="新的 PIN 碼"></div>
+      <button class="row-btn" id="pin-set" type="button">設定 PIN 碼</button>
       <button class="row-btn danger" id="pin-remove" type="button">移除 PIN 鎖</button>
     </div>
+    <p class="note" id="pin-msg" role="status" aria-live="polite"></p>
     <p class="note">PIN 碼只存在這支手機上，開啟 App 時要先輸入才看得到金額與記錄。這只是簡易鎖，不是銀行等級的加密；忘記 PIN 碼只能清除全部資料後重設。</p>
     <h2 class="gt">外觀</h2>
     <div class="group">
@@ -122,7 +124,7 @@
     <p class="note">會刪除全部記錄、帳戶、分類、往來、貸款與預算，並回到初始狀態。清除前請先匯出 JSON 備份。</p>
     <h2 class="gt">關於</h2>
     <dl class="group">
-      <div><dt>版本</dt><dd id="about-version">1.7.0（修復版）</dd></div>
+      <div><dt>版本</dt><dd id="about-version">1.7.1（修復版）</dd></div>
       <div><dt>資料格式</dt><dd>v5</dd></div>
       <div><dt>資料儲存</dt><dd>只存在這支手機</dd></div>
     </dl>
