@@ -103,6 +103,9 @@
 .ledger__budget-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .35rem 0; }
 .ledger__budget-row input { width: 8rem; text-align: right; }
 .ledger__hint { margin: 0 0 .5rem; color: var(--l-muted); font-size: .85rem; }
+/* 佔滿整行的欄位（例如往來說明）：一定要獨立成行，不能跟下一個欄位擠在同一格 */
+.ledger__field--wide { grid-column: 1 / -1; }
+.ledger__hint.ledger__field--wide { display: block; }
 .ledger__actions { display: flex; gap: .5rem; margin-top: .75rem; }
 
 /* 每日圖表 */

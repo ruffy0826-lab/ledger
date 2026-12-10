@@ -78,7 +78,7 @@ function render(dir = 0) {
     if (w === 0) cls.push('is-sun'); else if (w === 6) cls.push('is-sat');
     if (k === todayIso) cls.push('is-today');
     if (k === sel) cls.push('is-sel');
-    const label = d.getDate() === 1 ? `<small>${d.getMonth() + 1}月</small>` : pad(d.getDate());
+    const label = pad(d.getDate());   // 每天都顯示日期數字；月份已在上方標題顯示
     html += `<button type="button" role="gridcell" class="${cls.join(' ')}" data-day="${k}" aria-label="${d.getMonth() + 1}月${d.getDate()}日 週${WEEK[w]}"${k === sel ? ' aria-selected="true"' : ''}><span>${label}</span></button>`;
   }
   grid.innerHTML = html;

@@ -13,9 +13,13 @@ body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 400 17px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang TC", "Noto Sans TC", system-ui, sans-serif;
   -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(64px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  /* 底部導覽列是 fixed 的，body 底部要留出比它高的空間，否則最後幾行會被遮住 */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(96px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
 }
 #app, #settings, #banner { max-width: 560px; margin-inline: auto; }
+/* 各分頁底部再加留白，確保最後一行文字永遠在導覽列上方 */
+#app, #settings, #analysis { padding-bottom: 32px; }
+.ledger { padding-bottom: 32px; }
 
 .ledger {
   --l-accent: var(--blue); --l-on-accent: var(--on-blue); --l-income: var(--green); --l-warn: var(--orange); --l-over: var(--red);
@@ -70,8 +74,9 @@ body[data-tab="records"] :is([data-r="cats"], [data-r="daily"]) { display: none;
 body:is([data-tab="settings"], [data-tab="analysis"]) :is(.ledger, #banner) { display: none; }
 #settings { display: none; padding: 8px 20px 20px; }
 body[data-tab="settings"] #settings { display: block; }
+/* 底部導覽列必須是不透明實色背景：半透明毛玻璃會讓捲到下面的文字透出來、疊在一起看不清楚 */
 .tabbar { position: fixed; inset: auto 0 0; z-index: 10; display: flex; justify-content: center; padding-bottom: env(safe-area-inset-bottom);
-  background: var(--glass); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border-top: .5px solid var(--sep); }
+  background: var(--card); border-top: .5px solid var(--sep); }
 .tabbar button { flex: 1; max-width: 200px; min-height: 49px; display: grid; justify-items: center; align-content: center; gap: 2px; border: 0; background: none; color: var(--sub); font: inherit; font-size: 10px; }
 .tabbar button[aria-current="true"] { color: var(--text); }
 .tabbar svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -442,6 +447,49 @@ body[data-tab="accounts"] .ledger__cal { display: none; }
 .ledger__cday.is-sel span { border-color: var(--blue); font-weight: 600; }
 .ledger__cday:active span { background: var(--fill); }
 .ledger__cday.has-tx::after { content: ""; position: absolute; bottom: 3px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--sub); opacity: .8; }
+
+/* ---------- 修復版新增 ---------- */
+/* 首次載入指示：JS 還沒跑完之前不要全黑空白 */
+.ledger__loading { display: grid; place-items: center; gap: 12px; min-height: 60vh; padding: 48px 20px; color: var(--sub); font-size: 15px; }
+.ledger__loading::before { content: ""; width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--sep); border-top-color: var(--blue); animation: ledger-spin .8s linear infinite; }
+@keyframes ledger-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ledger__loading::before { animation: none; border-top-color: var(--sep); } }
+
+/* 備份橫幅的關閉按鈕 */
+#banner-close { flex: none; width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sub); font: inherit; font-size: 20px; cursor: pointer; }
+
+/* 搜尋列＋清除按鈕 */
+.ledger__searchwrap { position: relative; display: grid; }
+.ledger__searchwrap .ledger__search { padding-right: 44px; }
+.ledger__search-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; border: 0; border-radius: 50%; background: none; color: var(--sub); font: inherit; font-size: 18px; cursor: pointer; }
+
+/* 自訂確認對話框：取代原生 confirm（在某些瀏覽器／自動化環境會被直接取消，導致刪除沒反應） */
+.ledger-confirm { width: min(340px, calc(100% - 48px)); padding: 24px 20px 16px; border: 0; border-radius: 20px; background: var(--card); color: var(--text); text-align: center; }
+.ledger-confirm::backdrop { background: rgba(0,0,0,.5); }
+.ledger-confirm h2 { margin: 0 0 8px; font-size: 19px; font-weight: 600; }
+.ledger-confirm p { margin: 0 0 20px; color: var(--sub); font-size: 15px; line-height: 1.6; white-space: pre-line; }
+.ledger-confirm button { display: block; width: 100%; min-height: 48px; border: 0; border-radius: 12px; font: inherit; font-size: 17px; cursor: pointer; }
+.ledger-confirm .lc-go { background: var(--red); color: #fff; font-weight: 500; }
+.ledger-confirm .lc-go:not(.is-danger) { background: var(--blue); color: var(--on-blue); }
+.ledger-confirm .lc-later { margin-top: 6px; background: none; color: var(--sub); }
+
+/* 每日支出：文字版數據（圖表之外，螢幕閱讀器與看不到圖的人也能讀） */
+.ledger__daily-list { margin: 12px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.ledger__daily-list li { display: flex; justify-content: space-between; gap: 8px; min-height: 32px; align-items: center; border-bottom: .5px solid var(--sep); }
+.ledger__daily-list li:last-child { border-bottom: 0; }
+.ledger__daily-list span:last-child { color: var(--sub); }
+
+/* 總預算 */
+.ledger__total-budget { margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; background: var(--fill); }
+.ledger__total-budget .ledger__meter { margin: 8px 0 4px; }
+
+/* 固定支出待確認、PIN 鎖 */
+#recurring-pending:not(:empty) { margin: 12px 20px 0; padding: 16px 20px; border-radius: 16px; background: var(--card); border-left: 2px solid var(--blue); }
+@media (min-width: 600px) { #recurring-pending:not(:empty) { margin-inline: auto; } }
+#pin-lock { position: fixed; inset: 0; z-index: 200; display: grid; place-content: center; gap: 16px; padding: 24px; background: var(--bg); color: var(--text); text-align: center; }
+#pin-lock input { width: 12rem; min-height: 52px; margin-inline: auto; border: 1px solid var(--sep); border-radius: 12px; background: var(--fill); color: var(--text); font: inherit; font-size: 24px; text-align: center; letter-spacing: .5em; }
+#pin-lock .ledger__error { color: var(--red); font-size: 14px; min-height: 1.2em; }
+.group .danger { color: var(--red); }
 
 /* 每週備份提醒視窗 */
 #backup-ask { width: min(340px, calc(100% - 48px)); padding: 24px 20px 16px; border: 0; border-radius: 20px; background: var(--card); color: var(--text); text-align: center; }

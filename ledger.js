@@ -99,6 +99,26 @@ function haptic() {
     hapticLabel.click();
   } catch {}
 }
+// 自訂確認對話框：原生 confirm 在某些瀏覽器／自動化環境會被直接取消，
+// 導致「刪除」按了卻沒反應；用 <dialog> 就不會有這個問題。
+let confirmDlgEl = null, confirmResolve = null;
+function askConfirm({ title = '確認', text = '', okText = '刪除', danger = true } = {}) {
+  if (!confirmDlgEl) {
+    confirmDlgEl = document.createElement('dialog');
+    confirmDlgEl.className = 'ledger-confirm';
+    confirmDlgEl.innerHTML = '<h2></h2><p></p><button type="button" class="lc-go"></button><button type="button" class="lc-later">取消</button>';
+    document.body.append(confirmDlgEl);
+    confirmDlgEl.querySelector('.lc-go').addEventListener('click', () => confirmDlgEl.close('ok'));
+    confirmDlgEl.querySelector('.lc-later').addEventListener('click', () => confirmDlgEl.close('cancel'));
+    confirmDlgEl.addEventListener('close', () => { const r = confirmResolve; confirmResolve = null; if (r) r(confirmDlgEl.returnValue === 'ok'); });
+  }
+  if (confirmDlgEl.open) confirmDlgEl.close();
+  confirmDlgEl.querySelector('h2').textContent = title;
+  confirmDlgEl.querySelector('p').textContent = text;
+  const go = confirmDlgEl.querySelector('.lc-go');
+  go.textContent = okText; go.classList.toggle('is-danger', !!danger);
+  return new Promise(res => { confirmResolve = res; if (confirmDlgEl.showModal) confirmDlgEl.showModal(); else confirmDlgEl.setAttribute('open', ''); });
+}
 let toastEl = null, toastTimer = 0;
 function toast(msg) {
   if (!toastEl) { toastEl = document.createElement('div'); toastEl.className = 'ledger-toast'; toastEl.setAttribute('role', 'status'); document.body.append(toastEl); }
@@ -138,6 +158,7 @@ const SKELETON = `
         <label class="ledger__field"><span>金額</span><input name="amount" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
         <label class="ledger__field"><span data-r="accLabel">帳戶</span><select name="account"></select></label>
         <label class="ledger__field" data-r="toWrap" hidden><span>轉入帳戶</span><select name="toAccount"></select></label>
+        <p class="ledger__hint ledger__field--wide" data-r="transferHint" hidden></p>
         <label class="ledger__field" data-r="debtWrap" hidden><span>往來類型</span><select name="debtKind">${Object.entries(DEBT_OPT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
         <label class="ledger__field" data-r="personWrap" hidden><span>對象</span><select name="person"></select></label>
         <div class="ledger__catadd ledger__field--wide" data-r="personNew" hidden><input name="newperson" type="text" maxlength="20" placeholder="新對象名稱（家人、朋友…）" aria-label="新對象名稱" autocomplete="off"><button class="ledger__btn ledger__btn--primary" type="button" data-act="person-new-save">新增</button><button class="ledger__btn" type="button" data-act="person-new-cancel">取消</button></div>
@@ -153,7 +174,7 @@ const SKELETON = `
         <span class="ledger__hw"><button class="ledger__btn ledger__btn--primary" type="submit" data-r="submit">新增記錄</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span>
         <button class="ledger__btn" type="button" data-act="edit-cancel" data-r="cancel" hidden>取消修改</button>
       </form>
-      <input class="ledger__search" type="search" data-r="search" placeholder="搜尋記錄（備註、分類、帳戶、金額）" aria-label="搜尋記錄" autocomplete="off">
+      <div class="ledger__searchwrap"><input class="ledger__search" type="search" data-r="search" placeholder="搜尋記錄（備註、分類、帳戶、金額）" aria-label="搜尋記錄" autocomplete="off"><button type="button" class="ledger__search-clear" data-act="search-clear" aria-label="清除搜尋" hidden>×</button></div>
       <section data-r="list"></section>
     </div>
     <div class="ledger__col">
@@ -309,10 +330,10 @@ export function createLedger(root, options = {}) {
     const b = e.target.closest('.ledger__chip');
     if (!b) return;
     pressEnd(); pressXY = [e.clientX, e.clientY];
-    pressTimer = setTimeout(() => {
+    pressTimer = setTimeout(async () => {
       pressEnd(); skipClick = true; haptic();
       const key = formNoteKey(), n = b.dataset.note;
-      if (key && confirm(`不再建議「${n}」？\n已經記下的記錄不會改變。`)) {
+      if (key && await askConfirm({ title: '不再建議這個備註？', text: `不再建議「${n}」。\n已經記下的記錄不會改變。`, okText: '不再建議', danger: false })) {
         noteHide.add(key + '\u0000' + n);
         try { localStorage.setItem(NOTE_HIDE_KEY, JSON.stringify([...noteHide])); } catch {}
         renderNoteChips();
@@ -322,8 +343,12 @@ export function createLedger(root, options = {}) {
   }
   const onPressMove = e => { if (pressXY && Math.hypot(e.clientX - pressXY[0], e.clientY - pressXY[1]) > 10) pressEnd(); };
   const rank = { none: 0, ok: 0, warn: 1, over: 2 };
+  // 本月總預算存在 budgets['__total__']（保留鍵，不是一個分類）
+  const TOTAL_BUDGET_KEY = '__total__';
   const budgetState = (cat, m) => {
-    const spent = sum(inMonth(m).filter(t => t.type === 'expense' && t.category === cat));
+    const spent = cat === TOTAL_BUDGET_KEY
+      ? sum(inMonth(m).filter(t => t.type === 'expense'))
+      : sum(inMonth(m).filter(t => t.type === 'expense' && t.category === cat));
     const budget = state.budgets[cat] || 0, ratio = budget ? spent / budget : 0;
     const level = !budget ? 'none' : ratio > 1 ? 'over' : ratio >= opt.warnAt ? 'warn' : 'ok';
     return { cat, month: m, spent, budget, ratio, level };
@@ -559,6 +584,27 @@ export function createLedger(root, options = {}) {
     update(); persist();   // 只從選單移除；既有記錄與預算不動
   }
   function openCategoryManager() { catMgr = true; editing = false; update(); }
+  function setAccountsView(v) { if (['acc', 'ppl', 'loan'].includes(v)) { view = v; pplForm = null; personOpen = loanOpen = instOpen = loanForm = instForm = payMode = null; renderAccounts(); } }
+  function openBudget() { catMgr = false; editing = true; update(); }
+  // 常用備註管理（設定頁用）：列出所有打過的備註與次數、是否已隱藏；隱藏／恢復只影響建議，不動記錄
+  // 備註隱藏的 key 是 key + NUL + note（與 noteSuggest 共用同一格式），這裡用 fromCharCode(0) 拼
+  const noteKey = (key, note) => key + String.fromCharCode(0) + note;
+  function listNotes() {
+    const out = new Map();
+    for (const t of state.transactions) {
+      const n = String(t.note || '').trim(); if (!n) continue;
+      const key = txNoteKey(t), k = noteKey(key, n);
+      const e = out.get(k) || { key, note: n, count: 0, hidden: noteHide.has(k) };
+      e.count++; out.set(k, e);
+    }
+    return [...out.values()].sort((a, b) => b.count - a.count);
+  }
+  function hideNote(key, note, hide) {
+    const k = noteKey(key, note);
+    if (hide) noteHide.add(k); else noteHide.delete(k);
+    try { localStorage.setItem(NOTE_HIDE_KEY, JSON.stringify([...noteHide])); } catch {}
+    renderNoteChips();
+  }
   const putBudget = (cat, amount) => {
     amount = round2(Number(amount));
     if (amount > 0) state.budgets[cat] = amount; else delete state.budgets[cat];
@@ -581,10 +627,14 @@ export function createLedger(root, options = {}) {
   }
 
   function renderAlerts() {
-    const budget = Object.keys(state.budgets).map(c => budgetState(c, month)).filter(b => b.level === 'over' || b.level === 'warn')
+    const budget = Object.keys(state.budgets).filter(c => c !== TOTAL_BUDGET_KEY).map(c => budgetState(c, month)).filter(b => b.level === 'over' || b.level === 'warn')
       .map(b => b.level === 'over'
         ? `<p class="ledger__alert is-over"><b>超支</b> ${esc(b.cat)} 已超出預算 ${money(b.spent - b.budget)}（${money(b.spent)} / ${money(b.budget)}）</p>`
         : `<p class="ledger__alert is-warn"><b>快用完</b> ${esc(b.cat)} 已用 ${Math.round(b.ratio * 100)}% 預算（${money(b.spent)} / ${money(b.budget)}）</p>`);
+    const tb = budgetState(TOTAL_BUDGET_KEY, month);
+    if (tb.budget && tb.level !== 'ok') budget.push(tb.level === 'over'
+      ? `<p class="ledger__alert is-over"><b>總預算超支</b> 本月已超出總預算 ${money(tb.spent - tb.budget)}（${money(tb.spent)} / ${money(tb.budget)}）</p>`
+      : `<p class="ledger__alert is-warn"><b>總預算快用完</b> 本月已用 ${Math.round(tb.ratio * 100)}% 總預算（${money(tb.spent)} / ${money(tb.budget)}）</p>`);
     const cards = [];
     for (const a of state.accounts.filter(x => x.kind === 'credit')) {
       const c = cardInfo(a);
@@ -639,11 +689,12 @@ export function createLedger(root, options = {}) {
     inMonth().filter(t => t.type === 'expense').forEach(t => { spent[t.category] = round2((spent[t.category] || 0) + t.amount); });
     const total = round2(Object.values(spent).reduce((a, b) => a + b, 0));
     const names = [...new Set([...state.categories.expense, ...Object.keys(spent), ...Object.keys(state.budgets)])]
-      .filter(c => editing || spent[c] || state.budgets[c])
+      .filter(c => c !== TOTAL_BUDGET_KEY && (editing || spent[c] || state.budgets[c]))
       .sort((a, b) => (spent[b] || 0) - (spent[a] || 0));
     let body;
     if (editing) {
       body = `<form class="ledger__budget" data-form="budget"><p class="ledger__hint">每月預算，留空代表不設定。</p>` +
+        `<label class="ledger__budget-row"><span>本月總預算</span><input type="number" min="0" step="any" inputmode="decimal" data-total-budget value="${state.budgets[TOTAL_BUDGET_KEY] || ''}"></label>` +
         names.map(c => `<label class="ledger__budget-row"><span>${esc(c)}</span><input type="number" min="0" step="any" inputmode="decimal" data-cat="${esc(c)}" value="${state.budgets[c] || ''}"></label>`).join('') +
         `<div class="ledger__actions"><span class="ledger__hw"><button class="ledger__btn ledger__btn--primary" type="submit">儲存預算</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span><button class="ledger__btn" type="button" data-act="budget-cancel">取消</button></div></form>`;
     } else if (!names.length) {
@@ -666,7 +717,9 @@ export function createLedger(root, options = {}) {
           `<div class="ledger__meter" aria-hidden="true"><i data-pct="${pct.toFixed(1)}"></i></div><small class="ledger__muted">${note}${s ? ` · ${inMonth().filter(t => t.type === 'expense' && t.category === c).length} 筆` : ''}</small></button>${detail}</li>`;
       }).join('')}</ul>`;
     }
-    $('cats').innerHTML = `<div class="ledger__sec-head"><h3>支出分類</h3>${editing ? '' : '<span class="ledger__links"><button class="ledger__link" type="button" data-act="catmgr-open">管理分類</button><button class="ledger__link" type="button" data-act="budget-edit">設定預算</button></span>'}</div>${body}`;
+    const tb2 = budgetState(TOTAL_BUDGET_KEY, month);
+    const totalHtml = !editing && tb2.budget ? `<div class="ledger__total-budget"><div class="ledger__cat-top"><span>本月總預算</span><span class="ledger__num">${money(tb2.spent)} <small>/ ${money(tb2.budget)}</small></span></div><div class="ledger__meter" aria-hidden="true"><i data-pct="${(Math.min(tb2.ratio, 1) * 100).toFixed(1)}"></i></div><small class="ledger__muted">已用 ${Math.round(tb2.ratio * 100)}%${tb2.ratio > 1 ? `，超出 ${money(round2(tb2.spent - tb2.budget))}` : `，還剩 ${money(round2(tb2.budget - tb2.spent))}`}</small></div>` : '';
+    $('cats').innerHTML = `<div class="ledger__sec-head"><h3>支出分類</h3>${editing ? '' : '<span class="ledger__links"><button class="ledger__link" type="button" data-act="catmgr-open">管理分類</button><button class="ledger__link" type="button" data-act="budget-edit">設定預算</button></span>'}</div>${totalHtml}${body}`;
   }
 
   // 月曆：選日期＝把記帳表單的日期改成那天；有記錄的日子下面有小點
@@ -678,7 +731,7 @@ export function createLedger(root, options = {}) {
     for (let i = 0; i < weeks * 7; i++) {
       const d = new Date(y, m - 1, 1 - first.getDay() + i), k = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, w = d.getDay();
       const cls = ['ledger__cday', w === 0 ? 'is-sun' : w === 6 ? 'is-sat' : '', d.getMonth() !== m - 1 ? 'is-out' : '', k === now ? 'is-today' : '', k === sel ? 'is-sel' : '', days.has(k) ? 'has-tx' : ''].filter(Boolean).join(' ');
-      const label = d.getDate() === 1 ? `<small>${d.getMonth() + 1}月</small>` : pad(d.getDate());
+      const label = pad(d.getDate());   // 每天都顯示日期數字；月份已在上方標題顯示，不再混進格子裡
       cells += `<button type="button" class="${cls}" data-act="cal-day" data-day="${k}" aria-label="${d.getMonth() + 1}月${d.getDate()}日 週${'日一二三四五六'[w]}"${k === sel ? ' aria-current="date"' : ''}><span>${label}</span></button>`;
     }
     $('cal').innerHTML = `<div class="ledger__cweek">${[...'日一二三四五六'].map((c, i) => `<span class="${i === 0 ? 'is-sun' : i === 6 ? 'is-sat' : ''}">週${c}</span>`).join('')}</div><div class="ledger__cgrid">${cells}</div>`;
@@ -697,7 +750,10 @@ export function createLedger(root, options = {}) {
         return `<rect class="ledger__bar${i === peak ? ' is-peak' : ''}" x="${(i * step + 1).toFixed(1)}" y="${(base - h).toFixed(1)}" width="${(step - 2).toFixed(1)}" height="${h.toFixed(1)}"><title>${m}/${i + 1}：${money(round2(x))}</title></rect>`;
       }).join('');
       const labels = v.map((_, i) => (i === 0 || (i + 1) % 5 === 0) ? `<text x="${(i * step + step / 2).toFixed(1)}" y="${H - 3}" text-anchor="middle">${i + 1}</text>` : '').join('');
-      body = `<svg class="ledger__daily" viewBox="0 0 ${W} ${H}" role="img" aria-label="每日支出長條圖，單日最高 ${m}/${peak + 1}，${money(round2(max))}">${bars}<line x1="0" x2="${W}" y1="${base}" y2="${base}"/>${labels}</svg>`;
+      const peakLabel = `<text x="${(peak * step + step / 2).toFixed(1)}" y="${(base - Math.max(max / max * (base - 6), 1.5) - 4).toFixed(1)}" text-anchor="middle">${money(round2(max))}</text>`;
+      const dayList = v.map((x, i) => x > 0 ? `<li><span>${m}月${i + 1}日</span><span>${money(round2(x))}</span></li>` : '').join('');
+      body = `<svg class="ledger__daily" viewBox="0 0 ${W} ${H}" role="img" aria-label="每日支出長條圖，單日最高 ${m}/${peak + 1}，${money(round2(max))}">${bars}<line x1="0" x2="${W}" y1="${base}" y2="${base}"/>${labels}${peakLabel}</svg>` +
+        (dayList ? `<ul class="ledger__daily-list" aria-label="每日支出金額">${dayList}</ul>` : '');
     }
     $('daily').innerHTML = `<div class="ledger__sec-head"><h3>每日支出</h3></div>${body}`;
   }
@@ -707,6 +763,8 @@ export function createLedger(root, options = {}) {
     const tx = (q ? state.transactions.filter(t => [t.category, t.note, t.loanId ? loanName(t.loanId) : '', accName(t.accountId), t.toAccountId ? accName(t.toAccountId) : '', t.personId ? personName(t.personId) : '', String(t.amount), t.time, t.date].join(' ').toLowerCase().includes(q)) : inMonth()).sort((a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '') || (b.createdAt || 0) - (a.createdAt || 0));
     const dayExp = {}; let lastDay = '';
     tx.forEach(t => { if (t.type === 'expense') dayExp[t.date] = round2((dayExp[t.date] || 0) + t.amount); });
+    const sc = root.querySelector('[data-act="search-clear"]');
+    if (sc) sc.hidden = !q;
     $('list').innerHTML = `<div class="ledger__sec-head"><h3>${q ? '搜尋結果（全部月份）' : '本月記錄'}</h3><small class="ledger__muted">${tx.length} 筆</small></div>` +
       (tx.length
         ? `<ul>${tx.map(t => {
@@ -721,7 +779,7 @@ export function createLedger(root, options = {}) {
           return head + `<li class="ledger__tx"><time datetime="${t.date}${t.time ? 'T' + t.time : ''}">${t.time || '–'}</time>` +
             `<button type="button" class="ledger__tx-main" data-act="edit" data-id="${esc(t.id)}" aria-label="編輯 ${esc(t.category)} ${money(t.amount)}"><span>${esc(t.category)}${rf ? '<em class="ledger__todo">退款</em>' : ''}</span><small class="ledger__muted">${esc(sub)}${t.note ? ' · ' + esc(t.note) : ''}</small></button>` +
             `<span class="ledger__num is-${DEBT[t.type] || t.type === 'loanprin' ? 'transfer' : rf ? 'income' : t.type}">${sign}${money(Math.abs(t.amount))}</span>` +
-            `<span class="ledger__hw"><button class="ledger__x" type="button" data-act="remove" data-id="${esc(t.id)}" aria-label="刪除 ${esc(t.category)} ${money(t.amount)}">×</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span></li>`;
+            `<button class="ledger__x" type="button" data-act="remove" data-id="${esc(t.id)}" aria-label="刪除 ${esc(t.category)} ${money(t.amount)}">×</button></li>`;
         }).join('')}</ul>`
         : `<p class="ledger__empty">${q ? '找不到符合的記錄。' : '這個月還沒有記錄。在上方新增第一筆。'}</p>`);
   }
@@ -827,7 +885,7 @@ export function createLedger(root, options = {}) {
       (inv.length ? `<div><dt>投資市值</dt><dd>${money(invVal)}${plHtml}</dd></div>` : '') + (recv ? `<div><dt>應收（往來）</dt><dd>${money(recv)}</dd></div>` : '') +
       `<div><dt>負債${other ? '（含貸款・應付）' : ''}</dt><dd>${money(round2(debt + other))}</dd></div></dl>` +
       `<p class="ledger__net"><span>總資產（淨值）</span><b class="${net < 0 ? 'is-neg' : ''}">${money(net)}</b></p>` +
-      (view === 'ppl' ? renderPeople(recv, owe) : view === 'loan' ? renderLoans() : `<div class="ledger__sec-head"><h3>我的帳戶</h3>${f ? '' : '<button class="ledger__link" type="button" data-act="acc-new">新增帳戶</button>'}</div>${form}${groups}`);
+      (view === 'ppl' ? renderPeople(recv, owe) : view === 'loan' ? renderLoans() : `<div class="ledger__sec-head"><h3>我的帳戶</h3><span class="ledger__links"><button class="ledger__link" type="button" data-act="toggle-mask">${masked ? '顯示金額' : '隱藏金額'}</button>${f ? '' : '<button class="ledger__link" type="button" data-act="acc-new">新增帳戶</button>'}</span></div>${form}${groups}`);
     $('accounts').querySelectorAll('[data-pct]').forEach(el => { el.style.width = el.dataset.pct + '%'; });
   }
 
@@ -885,7 +943,7 @@ export function createLedger(root, options = {}) {
         `<div class="ledger__actions" style="margin-top:16px"><span class="ledger__hw"><button class="ledger__btn ledger__btn--primary" type="button" data-act="loan-pay" data-mode="regular">記錄本期繳款</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span><button class="ledger__btn" type="button" data-act="loan-pay" data-mode="extra">提前還本</button></div>` : '') + `</div>` + pay +
       (plan.length ? `<details class="ledger__cc-more"><summary>還款試算（接下來 ${plan.length} 期）</summary><ul class="ledger__cc-tx">${plan.map(x => `<li><time>${dstr(x.due).slice(2)}</time><span class="ledger__muted">利息 ${money(x.interest)} · 本金 ${money(x.principal)}</span><span class="ledger__num">${money(x.payment)}</span></li>`).join('')}</ul><p class="ledger__hint">利息以每月 年利率÷12 試算，銀行若按實際天數計息會有小差異。</p></details>` : '') +
       `<div class="ledger__sec-head"><h3>繳款記錄</h3><small class="ledger__muted">${tx.length} 筆</small></div>` +
-      (tx.length ? `<ul>${tx.map(t => `<li class="ledger__tx"><time>${t.date.slice(2).replaceAll('-', '/')}</time><button type="button" class="ledger__tx-main" data-act="edit" data-id="${esc(t.id)}"><span>${t.type === 'loanprin' ? (t.extra ? '提前還本' : '本金') : '利息'}</span><small class="ledger__muted">${esc(accName(t.accountId))}</small></button><span class="ledger__num is-${t.type === 'expense' ? 'expense' : 'transfer'}">${t.type === 'expense' ? '−' : ''}${money(t.amount)}</span><span class="ledger__hw"><button class="ledger__x" type="button" data-act="remove" data-id="${esc(t.id)}" aria-label="刪除">×</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span></li>`).join('')}</ul><p class="ledger__hint">利息算在每月支出裡，本金只減少貸款餘額。</p>` : '<p class="ledger__empty">還沒有繳款記錄。</p>');
+      (tx.length ? `<ul>${tx.map(t => `<li class="ledger__tx"><time>${t.date.slice(2).replaceAll('-', '/')}</time><button type="button" class="ledger__tx-main" data-act="edit" data-id="${esc(t.id)}"><span>${t.type === 'loanprin' ? (t.extra ? '提前還本' : '本金') : '利息'}</span><small class="ledger__muted">${esc(accName(t.accountId))}</small></button><span class="ledger__num is-${t.type === 'expense' ? 'expense' : 'transfer'}">${t.type === 'expense' ? '−' : ''}${money(t.amount)}</span><button class="ledger__x" type="button" data-act="remove" data-id="${esc(t.id)}" aria-label="刪除">×</button></li>`).join('')}</ul><p class="ledger__hint">利息算在每月支出裡，本金只減少貸款餘額。</p>` : '<p class="ledger__empty">還沒有繳款記錄。</p>');
   }
   function instFormHtml() {
     const old = instForm === 'new' ? null : state.installs.find(p => p.id === instForm);
@@ -953,7 +1011,7 @@ export function createLedger(root, options = {}) {
       `<div class="ledger__sec-head"><h3>往來記錄</h3><small class="ledger__muted">${tx.length} 筆</small></div>` +
       (tx.length ? `<ul>${tx.map(t => `<li class="ledger__tx${got.has(t.id) && got.get(t.id) >= t.amount - 0.005 ? ' is-settled' : ''}"><time>${t.date.slice(2).replaceAll('-', '/')}${t.time ? `<small>${t.time}</small>` : ''}</time>` +
         `<button type="button" class="ledger__tx-main" data-act="edit" data-id="${esc(t.id)}"><span>${DEBT[t.type]}${mark(t)}</span><small class="ledger__muted">${esc(accName(t.accountId))}${t.note ? ' · ' + esc(t.note) : ''}</small></button>` +
-        `<span class="ledger__num is-transfer">${money(t.amount)}</span><span class="ledger__hw"><button class="ledger__x" type="button" data-act="remove" data-id="${esc(t.id)}" aria-label="刪除">×</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span></li>`).join('')}</ul>` : '<p class="ledger__empty">還沒有記錄。</p>');
+        `<span class="ledger__num is-transfer">${money(t.amount)}</span><button class="ledger__x" type="button" data-act="remove" data-id="${esc(t.id)}" aria-label="刪除">×</button></li>`).join('')}</ul>` : '<p class="ledger__empty">還沒有記錄。</p>');
   }
 
   function update() {
@@ -974,6 +1032,16 @@ export function createLedger(root, options = {}) {
       if (state.accounts.some(a => a.id === old)) f[k].value = old;
     }
     if (f.toAccount.value === f.account.value && state.accounts.length > 1) f.toAccount.value = state.accounts.find(a => a.id !== f.account.value).id;
+    syncTransferHint();
+  }
+  // 轉帳防呆：還沒按儲存就先提醒，避免「現金 → 現金」這種無意義轉帳
+  function syncTransferHint() {
+    const el = $('transferHint'); if (!el) return;
+    if (type !== 'transfer') { el.hidden = true; el.textContent = ''; return; }
+    if (state.accounts.length < 2) { el.hidden = false; el.textContent = '只有一個帳戶，無法轉帳。請先到「資產」新增帳戶。'; return; }
+    const f = $('form');
+    if (f.account.value && f.account.value === f.toAccount.value) { el.hidden = false; el.textContent = '轉出與轉入帳戶相同，請選不同的帳戶。'; return; }
+    el.hidden = true; el.textContent = '';
   }
   function syncForm() {
     const f = $('form'), tr = type === 'transfer', db = type === 'debt', cat = type === 'expense' || type === 'income';
@@ -983,6 +1051,7 @@ export function createLedger(root, options = {}) {
     $('accLabel').textContent = tr ? '轉出帳戶' : db ? (INFLOW.has(f.debtKind.value) ? '入帳帳戶' : '付款帳戶') : '帳戶';
     if (db) { fillPeople(); $('debtHint').textContent = DEBT_HINT[f.debtKind.value]; }
     if (cat) fillCats();
+    syncTransferHint();
     renderNoteChips();
   }
   function fillPeople(sel) {
@@ -1056,7 +1125,7 @@ export function createLedger(root, options = {}) {
 
   // ---------- 事件 ----------
   let skipCal = false;
-  const onClick = e => {
+  const onClick = async e => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const act = b.dataset.act;
@@ -1073,7 +1142,14 @@ export function createLedger(root, options = {}) {
       if (skipClick) return;
       $('form').note.value = b.dataset.note; haptic(); renderNoteChips();
     } else if (act === 'remove') {
-      if (confirm('刪除這筆記錄？')) { removeTransaction(b.dataset.id); feedback('已刪除'); }
+      e.stopPropagation();
+      const t = state.transactions.find(x => x.id === b.dataset.id);
+      if (t && await askConfirm({ title: '刪除這筆記錄？', text: `${t.date}・${t.category}・${money(Math.abs(t.amount))}${t.note ? '・' + t.note : ''}
+刪除後無法復原。`, okText: '刪除' })) { removeTransaction(b.dataset.id); feedback('已刪除'); }
+    } else if (act === 'search-clear') {
+      $('search').value = ''; renderList(); $('search').focus();
+    } else if (act === 'toggle-mask') {
+      root.dispatchEvent(new CustomEvent('ledger:mask-toggle'));
     } else if (act === 'budget-edit' || act === 'budget-cancel') {
       editing = act === 'budget-edit'; update();
     } else if (act === 'edit') { if (state.transactions.find(t => t.id === b.dataset.id)?.type === 'loanprin') return alert('貸款本金記錄無法修改。請刪除後，到「資產 › 貸款」重新記錄。'); startEdit(b.dataset.id); if (b.closest('[data-r="accounts"], [data-r="cats"]')) root.dispatchEvent(new CustomEvent('ledger:goto', { detail: 'records' })); }
@@ -1085,13 +1161,13 @@ export function createLedger(root, options = {}) {
     else if (act === 'loan-formcancel') { loanForm = null; renderAccounts(); }
     else if (act === 'loan-pay') { payMode = b.dataset.mode; renderAccounts(); }
     else if (act === 'loan-paycancel') { payMode = null; renderAccounts(); }
-    else if (act === 'loan-del') { if (confirm('刪除這筆貸款？已經記下的繳款記錄會保留。')) { removeLoan(b.dataset.id); feedback('已刪除'); } }
+    else if (act === 'loan-del') { if (await askConfirm({ title: '刪除這筆貸款？', text: '已經記下的繳款記錄會保留。', okText: '刪除' })) { removeLoan(b.dataset.id); feedback('已刪除'); } }
     else if (act === 'inst-new') { instForm = 'new'; renderAccounts(); }
     else if (act === 'inst-open') { instOpen = b.dataset.id; renderAccounts(); scrollTo(0, 0); }
     else if (act === 'inst-back') { instOpen = null; instForm = null; renderAccounts(); }
     else if (act === 'inst-edit') { instForm = b.dataset.id; renderAccounts(); }
     else if (act === 'inst-formcancel') { instForm = null; renderAccounts(); }
-    else if (act === 'inst-del') { if (confirm('刪除這筆分期？已經確認的支出會保留。')) { removeInstall(b.dataset.id); feedback('已刪除'); } }
+    else if (act === 'inst-del') { if (await askConfirm({ title: '刪除這筆分期？', text: '已經確認的支出會保留。', okText: '刪除' })) { removeInstall(b.dataset.id); feedback('已刪除'); } }
     else if (act === 'inst-confirm') { confirmInstall(b.dataset.id, b.dataset.idx); feedback('已確認', b); }
     else if (act === 'inst-confirm-all') { pendingInst().forEach(x => confirmInstall(x.p.id, x.i, true)); update(); persist(); feedback('已全部確認'); }
     else if (act === 'ppl-open') { personOpen = b.dataset.id; pplForm = null; renderAccounts(); scrollTo(0, 0); }
@@ -1105,7 +1181,7 @@ export function createLedger(root, options = {}) {
     else if (act === 'ppl-act') startDebt(b.dataset.id, b.dataset.kind);
     else if (act === 'ppl-rename') { pplForm = b.dataset.id; renderAccounts(); focusIn('[data-form="person"] input'); }
     else if (act === 'ppl-del') {
-      if (confirm('刪除這個對象？')) { try { removePerson(b.dataset.id); feedback('已刪除'); } catch (err) { alert(err.message); } }
+      if (await askConfirm({ title: '刪除這個對象？', text: '有往來記錄的對象無法刪除。', okText: '刪除' })) { try { removePerson(b.dataset.id); feedback('已刪除'); } catch (err) { alert(err.message); } }
     }
     else if (act === 'edit-cancel') endEdit();
     else if (act === 'cat-open') { catOpen = catOpen === b.dataset.cat ? null : b.dataset.cat; haptic(); renderCats(); root.querySelectorAll('[data-r="cats"] [data-pct]').forEach(el => { el.style.width = el.dataset.pct + '%'; }); }
@@ -1115,14 +1191,14 @@ export function createLedger(root, options = {}) {
       const to = prompt(`把「${b.dataset.name}」改名為：`, b.dataset.name);
       if (to !== null) { try { renameCategory(b.dataset.type, b.dataset.name, to); } catch (err) { alert(err.message); } }
     } else if (act === 'cat-del') {
-      if (confirm(`從選單移除「${b.dataset.name}」？\n既有的記錄不會被刪除。`)) { try { removeCategory(b.dataset.type, b.dataset.name); feedback('已移除'); } catch (err) { alert(err.message); } }
+      if (await askConfirm({ title: '從選單移除這個分類？', text: '移除「' + b.dataset.name + '」。既有的記錄不會被刪除。', okText: '移除' })) { try { removeCategory(b.dataset.type, b.dataset.name); feedback('已移除'); } catch (err) { alert(err.message); } }
     }
     else if (act === 'acc-new') { accEdit = 'new'; renderAccounts(); }
     else if (act === 'acc-edit') { accEdit = b.dataset.id; renderAccounts(); }
     else if (act === 'acc-cancel') { accEdit = null; renderAccounts(); }
     else if (act === 'acc-pay') startPay(b.dataset.id);
     else if (act === 'acc-delete') {
-      if (confirm('刪除這個帳戶？')) { try { removeAccount(b.dataset.id); feedback('已刪除'); } catch (err) { alert(err.message); } }
+      if (await askConfirm({ title: '刪除這個帳戶？', text: '已有記錄的帳戶無法刪除。', okText: '刪除' })) { try { removeAccount(b.dataset.id); feedback('已刪除'); } catch (err) { alert(err.message); } }
     }
   };
   function focusIn(sel) { const el = root.querySelector(sel); if (el) { el.focus(); el.select?.(); } }
@@ -1137,7 +1213,7 @@ export function createLedger(root, options = {}) {
     try { const c = addCategory(type, n); fillCats(c); $('catNew').hidden = true; showError(''); renderNoteChips(); feedback('已新增分類'); } catch (err) { showError(err.message); }
   }
   // 「對方還我」或「我還款」超過目前欠款時先提醒，避免餘額被翻成相反方向（例如從舊 App 搬過來、漏記了代墊）
-  function overpayOk(input) {
+  async function overpayOk(input) {
     const ty = input.type;
     if ((ty !== 'collect' && ty !== 'payback') || !state.people.some(p => p.id === input.personId)) return true;
     const bal = personBal(input.personId), owed = round2(ty === 'collect' ? bal : -bal), amt = round2(Number(input.amount));
@@ -1147,9 +1223,9 @@ export function createLedger(root, options = {}) {
       ? (owed > 0 ? `${name} 目前只欠你 ${money(owed)}，這筆收回 ${money(amt)} 比較多。` : `${name} 目前沒有欠你錢。`)
       : (owed > 0 ? `你目前只欠 ${name} ${money(owed)}，這筆還款 ${money(amt)} 比較多。` : `你目前沒有欠 ${name} 錢。`);
     const tail = ty === 'collect' ? '多出來的部分會變成「你欠對方」。\n如果是之前的代墊或借出沒有記到，請先補記那一筆。' : '多出來的部分會變成「對方欠你」。\n如果是之前的借入沒有記到，請先補記那一筆。';
-    return confirm(`${head}\n\n${tail}\n\n仍要記錄嗎？`);
+    return askConfirm({ title: '金額超過欠款', text: head + ' ' + tail, okText: '仍要記錄', danger: false });
   }
-  const onSubmit = e => {
+  const onSubmit = async e => {
     const f = e.target;
     if (f.matches('[data-form="entry"]')) {
       e.preventDefault();
@@ -1158,7 +1234,17 @@ export function createLedger(root, options = {}) {
       if (!ready) return showError('資料載入中，請稍候。');
       try {
         const input = { type: type === 'debt' ? f.debtKind.value : type, personId: f.person.value, amount: f.amount.value, accountId: f.account.value, toAccountId: f.toAccount.value, category: f.category.value, date: f.date.value, time: f.time.value, note: f.note.value, refund: f.refund.checked };
-        if (!editId && !overpayOk(input)) return;
+        if (input.type === 'transfer' && input.accountId === input.toAccountId) return showError('轉出與轉入帳戶不能相同，請選不同的帳戶。');
+        if (!editId && !await overpayOk(input)) return;
+        // 支出／轉出超過帳戶餘額：先警告，確認後才記（信用卡不警告，刷卡本來就是欠款；退款是扣回來，也不警告）
+        if (!editId && (input.type === 'expense' || input.type === 'transfer') && !input.refund) {
+          const acc = state.accounts.find(a => a.id === input.accountId);
+          const out = round2(Number(input.amount));
+          if (acc && acc.kind !== 'credit' && out > 0 && balanceOf(acc) - out < 0) {
+            const ok = await askConfirm({ title: '餘額不足', text: '「' + acc.name + '」目前餘額 ' + money(balanceOf(acc)) + '，這筆 ' + money(out) + ' 記下去會變成 ' + money(round2(balanceOf(acc) - out)) + '。仍要記錄嗎？', okText: '仍要記錄', danger: false });
+            if (!ok) return;
+          }
+        }
         const wasEdit = !!editId;
         if (editId) { updateTransaction(editId, input); endEdit(); } else addTransaction(input);
         f.amount.value = ''; f.refund.checked = false; f.note.value = ''; f.time.value = nowTime(); showError(''); renderNoteChips();
@@ -1168,6 +1254,8 @@ export function createLedger(root, options = {}) {
     } else if (f.matches('[data-form="budget"]')) {
       e.preventDefault();
       f.querySelectorAll('input[data-cat]').forEach(i => putBudget(i.dataset.cat, i.value));
+      const tbIn = f.querySelector('input[data-total-budget]');
+      if (tbIn) putBudget(TOTAL_BUDGET_KEY, tbIn.value);
       editing = false; update(); persist(); feedback('預算已儲存');
     } else if (f.matches('[data-form="account"]')) {
       e.preventDefault();
@@ -1228,6 +1316,14 @@ export function createLedger(root, options = {}) {
       f.querySelector('[data-invest]').hidden = e.target.value !== 'invest';
       f.querySelector('[data-r="openLabel"]').textContent = c ? '目前欠款' : e.target.value === 'invest' ? '已投入本金' : '初始餘額';
     }
+    if (e.target.name === 'account' || e.target.name === 'toAccount') {
+      const f = e.target.form;
+      if (type === 'transfer' && state.accounts.length > 1 && f.account.value === f.toAccount.value) {
+        if (e.target.name === 'account') f.toAccount.value = state.accounts.find(a => a.id !== f.account.value).id;
+        else f.account.value = state.accounts.find(a => a.id !== f.toAccount.value).id;
+      }
+      syncTransferHint();
+    }
     if (e.target.name === 'category' || e.target.name === 'person') renderNoteChips();
   };
   root.addEventListener('click', onClick);
@@ -1264,6 +1360,7 @@ export function createLedger(root, options = {}) {
 
   return {
     getState: () => structuredClone(state),
+    setAccountsView, openBudget, listNotes, hideNote,
     addTransaction, updateTransaction, removeTransaction, saveAccount, removeAccount, addPerson, renamePerson, setPersonDue, removePerson, saveLoan, removeLoan, payLoan, saveInstall, removeInstall, confirmInstall, getDebt, replaceState, setBudget, setMonth, setMasked, addCategory, renameCategory, removeCategory, openCategoryManager,
     destroy() {
       root.removeEventListener('click', onClick);

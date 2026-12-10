@@ -29,6 +29,19 @@
   <div id="banner" hidden role="status">
     <span id="banner-text"></span>
     <button id="banner-btn" type="button">立即備份</button>
+    <button id="banner-close" type="button" aria-label="關閉備份提醒">×</button>
+  </div>
+
+  <section id="recurring-pending" aria-label="固定支出待確認"></section>
+
+  <div id="pin-lock" hidden>
+    <h1 class="title">請輸入 PIN 碼</h1>
+    <p class="note">已設定 PIN 鎖，請輸入 4 位數 PIN 碼解鎖。</p>
+    <input id="pin-input" type="password" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="PIN 碼">
+    <button id="pin-unlock" class="ledger__btn ledger__btn--primary" type="button">解鎖</button>
+    <p class="ledger__error" id="pin-error" role="alert"></p>
+    <button id="pin-forgot" class="ledger__link" type="button">忘記 PIN 碼</button>
+    <p class="note">忘記 PIN 碼只能清除全部資料後重設（沒有後端可以幫你找回）。</p>
   </div>
 
   <dialog id="backup-ask" aria-labelledby="backup-ask-title">
@@ -38,7 +51,7 @@
     <button id="backup-ask-later" class="ba-later" type="button">稍後</button>
   </dialog>
 
-  <div id="app"></div>
+  <div id="app"><div class="ledger__loading" role="status">載入記帳資料中…</div></div>
 
   <main id="analysis" aria-label="分析"></main>
 
@@ -56,6 +69,13 @@
       <label class="row-switch"><span>離開 App 時隱藏金額</span><input id="pv-leave" type="checkbox" role="switch"></label>
     </div>
     <p class="note">隱藏只是不讓旁人從畫面看到金額，不是密碼鎖。點右上角的眼睛可以隨時切換。</p>
+    <h2 class="gt">PIN 鎖（本機簡易鎖）</h2>
+    <div class="group">
+      <div><span id="pin-status">尚未設定 PIN 碼</span></div>
+      <div><input id="pin-new" type="password" inputmode="numeric" maxlength="4" placeholder="4 位數 PIN 碼" aria-label="新的 PIN 碼" style="flex:1;min-height:44px;border:0;background:var(--fill);border-radius:12px;color:var(--text);font:inherit;text-align:center;letter-spacing:.5em"><button class="row-btn" id="pin-set" type="button" style="flex:none;width:auto">設定</button></div>
+      <button class="row-btn danger" id="pin-remove" type="button">移除 PIN 鎖</button>
+    </div>
+    <p class="note">PIN 碼只存在這支手機上，開啟 App 時要先輸入才看得到金額與記錄。這只是簡易鎖，不是銀行等級的加密；忘記 PIN 碼只能清除全部資料後重設。</p>
     <h2 class="gt">外觀</h2>
     <div class="group">
       <div class="themes" id="themes" role="group" aria-label="主題"></div>
@@ -72,13 +92,41 @@
       <button class="row-btn" id="btn-cats" type="button">管理收支分類</button>
     </div>
     <p class="note">可以新增、改名或移除分類。記帳時，分類選單最下面的「＋ 新增分類」也能直接新增。</p>
+    <h2 class="gt">管理</h2>
+    <div class="group">
+      <button class="row-btn" id="mgmt-accounts" type="button"><span>管理帳戶</span><span class="note" id="mgmt-accounts-n"></span></button>
+      <button class="row-btn" id="mgmt-people" type="button"><span>管理往來對象</span><span class="note" id="mgmt-people-n"></span></button>
+      <button class="row-btn" id="mgmt-loans" type="button"><span>管理貸款</span><span class="note" id="mgmt-loans-n"></span></button>
+      <button class="row-btn" id="mgmt-budget" type="button"><span>管理預算</span><span class="note" id="mgmt-budget-n"></span></button>
+      <button class="row-btn" id="mgmt-notes" type="button"><span>管理常用備註</span><span class="note" id="mgmt-notes-n"></span></button>
+    </div>
+    <div id="notes-mgmt" hidden></div>
+    <p class="note">管理帳戶、往來對象、貸款會跳到「資產」頁；管理預算會跳到「統計」頁的預算設定；管理常用備註可以在這裡把不再建議的備註隱藏或恢復。</p>
+    <h2 class="gt">固定支出</h2>
+    <div class="group">
+      <div><span>每月固定要繳的錢（房租、水電、訂閱…）</span></div>
+    </div>
+    <div id="recurring-mgmt"></div>
+    <p class="note">固定支出不會自動扣款。到了每月的繳款日，記帳頁會出現「待確認」，按一下才記成一筆支出。</p>
     <h2 class="gt">備份與還原</h2>
     <div class="group">
       <button class="row-btn" id="btn-json" type="button">匯出 JSON 備份</button>
       <button class="row-btn" id="btn-csv" type="button">匯出 CSV（可用 Excel 開啟）</button>
       <label class="row-btn">從 JSON 備份還原<input id="file" type="file" accept="application/json,.json" hidden></label>
     </div>
-    <p class="note">資料只存在這支手機的這個 App 裡。換手機之前，請先匯出 JSON 備份，到新手機再還原。</p>
+    <p class="note">資料只存在這支手機的這個 App 裡。換手機之前，請先匯出 JSON 備份，到新手機再還原。<strong>還原會用備份完全取代目前的資料，無法復原，還原前請先匯出目前的資料。</strong>CSV 只能在 Excel 查看，無法用來還原（CSV 只存名稱、沒有帳戶與對象的編號，貸款與分期也無法用 CSV 表示）。</p>
+    <h2 class="gt">危險區</h2>
+    <div class="group">
+      <button class="row-btn danger" id="btn-wipe" type="button">清除全部資料…</button>
+    </div>
+    <p class="note">會刪除全部記錄、帳戶、分類、往來、貸款與預算，並回到初始狀態。清除前請先匯出 JSON 備份。</p>
+    <h2 class="gt">關於</h2>
+    <dl class="group">
+      <div><dt>版本</dt><dd id="about-version">1.7.0（修復版）</dd></div>
+      <div><dt>資料格式</dt><dd>v5</dd></div>
+      <div><dt>資料儲存</dt><dd>只存在這支手機</dd></div>
+    </dl>
+    <p class="note">沒有雲端同步：資料不會上傳到任何伺服器，換手機請用 JSON 備份搬移。也沒有收據拍照與多幣別：如需這些功能，請再跟開發者說。</p>
   </main>
 
   <nav class="tabbar" aria-label="主選單">
