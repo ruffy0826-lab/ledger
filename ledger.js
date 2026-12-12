@@ -244,7 +244,7 @@ export function createLedger(root, options = {}) {
 
   let state = normalize(null, opt.categories);
   let month = today().slice(0, 7);
-  let type = 'expense', editing = false, ready = false, editId = null, accEdit = null, catMgr = false, catOpen = null, lastCat = '', lastPerson = '', view = 'acc', personOpen = null, loanOpen = null, loanForm = null, payMode = null, instOpen = null, instForm = null, pplForm = null;
+  let type = 'expense', editing = false, ready = false, editId = null, pendingSettleId = null, accEdit = null, catMgr = false, catOpen = null, lastCat = '', lastPerson = '', view = 'acc', personOpen = null, loanOpen = null, loanForm = null, payMode = null, instOpen = null, instForm = null, pplForm = null;
 
   root.innerHTML = SKELETON;
   const $ = k => root.querySelector(`[data-r="${k}"]`);
@@ -361,7 +361,7 @@ export function createLedger(root, options = {}) {
   };
 
   // ---------- 對外 API ----------
-  function clean({ type: ty, amount, accountId, toAccountId, personId, category, date, time = '', note = '', refund = false }) {
+  function clean({ type: ty, amount, accountId, toAccountId, personId, category, date, time = '', note = '', refund = false, settleId }) {
     amount = round2(Number(amount));
     if (!TYPES.includes(ty)) throw new Error('type 必須是 expense、income、transfer、lend、advance、collect、borrow 或 payback');
     if (!(amount > 0)) throw new Error('請輸入大於 0 的金額。');
@@ -381,6 +381,13 @@ export function createLedger(root, options = {}) {
     if (refund && ty === 'expense') amount = -amount;
     const out = { type: ty, amount, accountId, toAccountId, category, date, time, note: String(note).trim().slice(0, 60) };
     if (personId) out.personId = personId;
+    // 逐筆收回／還款：settleId 綁定被收回的那筆借出／代墊（或借入）。
+    // 只接受同對象、類型配對正確的綁定；配不上就當一般收回（走舊的 FIFO），不讓壞資料卡住記帳。
+    if ((ty === 'collect' || ty === 'payback') && settleId) {
+      const target = state.transactions.find(t => t.id === settleId);
+      const okTypes = ty === 'collect' ? ['lend', 'advance'] : ['borrow'];
+      if (target && target.personId === personId && okTypes.includes(target.type)) out.settleId = String(settleId);
+    }
     return out;
   }
   function addTransaction(input) {
@@ -399,6 +406,7 @@ export function createLedger(root, options = {}) {
     state.transactions[i] = { ...state.transactions[i], ...r };
     if (r.type !== 'transfer') delete state.transactions[i].toAccountId;
     if (!DEBT[r.type]) delete state.transactions[i].personId;
+    if (!r.settleId) delete state.transactions[i].settleId;
     month = r.date.slice(0, 7);
     update(); persist();
   }
@@ -986,13 +994,37 @@ export function createLedger(root, options = {}) {
   function pplFormHtml(id, name) {
     return `<form class="ledger__catadd" data-form="person" data-id="${esc(id)}" novalidate><input name="pname" type="text" maxlength="20" value="${esc(name)}" placeholder="對象名稱（家人、朋友、公司…）" aria-label="對象名稱" autocomplete="off"><span class="ledger__hw"><button class="ledger__btn ledger__btn--primary" type="submit">${id ? '儲存' : '新增'}</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span><button class="ledger__btn" type="button" data-act="ppl-formcancel">取消</button></form><p class="ledger__error" data-ppl-error role="alert"></p>`;
   }
-  // 借出／代墊 由舊到新依序被「收回」抵掉；借入 由舊到新依序被「還款」抵掉（先進先出）。結清時全部算已收／已還
+  // 每筆借出／代墊（或借入）已收回／已還多少：
+  // 1) 有 settleId 綁定的收回／還款，先算給被綁定的那一筆（逐筆收回，點哪筆勾哪筆）；
+  // 2) 沒綁定的舊收回／還款，維持舊行為：加總成 pool，由最舊的開始抵（FIFO），舊資料的打勾不變；
+  // 3) 綁定金額超過該筆金額的部分（例如事後改小代墊金額）回到 FIFO pool，不重複計算也不消失；
+  // 4) 綁定的目標已被刪除或類型配不上時，該筆收回當作沒綁定，走 FIFO。
   function settleOf(pid) {
     const tx = state.transactions.filter(t => t.personId === pid && DEBT[t.type]).sort((x, y) => x.date.localeCompare(y.date) || (x.time || '').localeCompare(y.time || '') || (x.createdAt || 0) - (y.createdAt || 0));
-    const done = new Map(), all = Math.abs(personBal(pid)) < 0.005;
+    const done = new Map();
+    const hasBound = tx.some(t => (t.type === 'collect' || t.type === 'payback') && t.settleId);
+    // 舊資料（完全沒有綁定）結清時全部算已收／已還，維持原顯示；有綁定後改用實際分配，避免勾錯筆
+    const all = !hasBound && Math.abs(personBal(pid)) < 0.005;
     const run = (owe, pay) => {
-      let pool = round2(tx.filter(t => t.type === pay).reduce((s, t) => s + t.amount, 0));
-      for (const t of tx.filter(t => owe.includes(t.type))) { const got = all ? t.amount : Math.min(t.amount, pool); pool = round2(pool - got); done.set(t.id, round2(got)); }
+      const owes = tx.filter(t => owe.includes(t.type));
+      const byId = new Map(owes.map(t => [t.id, t]));
+      let pool = 0;
+      for (const t of owes) done.set(t.id, 0);
+      for (const t of tx.filter(t => t.type === pay)) {
+        const target = t.settleId ? byId.get(t.settleId) : null;
+        if (!target) { pool = round2(pool + t.amount); continue; }
+        const room = round2(target.amount - done.get(target.id));
+        const got = Math.max(0, Math.min(room, t.amount));
+        done.set(target.id, round2(done.get(target.id) + got));
+        pool = round2(pool + (t.amount - got));
+      }
+      for (const t of owes) {
+        if (all) { done.set(t.id, t.amount); continue; }
+        const room = round2(t.amount - done.get(t.id));
+        const got = Math.max(0, Math.min(room, pool));
+        pool = round2(pool - got);
+        done.set(t.id, round2(done.get(t.id) + got));
+      }
     };
     run(['lend', 'advance'], 'collect'); run(['borrow'], 'payback');
     return done;
@@ -1009,9 +1041,15 @@ export function createLedger(root, options = {}) {
       `<div class="ledger__actions">${b > 0 ? btn('collect', '收回', true) : b < 0 ? btn('payback', '還款', true) : ''}${btn(b < 0 ? 'borrow' : 'lend', b < 0 ? '再借入' : '再借出', b === 0)}${btn('advance', '代墊')}</div>` +
       `<label class="ledger__field"><span>預計${b < 0 ? '還款' : '收回'}日（選填，到期前 3 天提醒）</span><input type="date" data-pdue="${esc(p.id)}" value="${esc(p.dueDate || '')}"></label></div>` +
       `<div class="ledger__sec-head"><h3>往來記錄</h3><small class="ledger__muted">${tx.length} 筆</small></div>` +
-      (tx.length ? `<ul>${tx.map(t => `<li class="ledger__tx${got.has(t.id) && got.get(t.id) >= t.amount - 0.005 ? ' is-settled' : ''}"><time>${t.date.slice(2).replaceAll('-', '/')}${t.time ? `<small>${t.time}</small>` : ''}</time>` +
+      (tx.length ? `<ul>${tx.map(t => {
+        const remain = got.has(t.id) ? round2(t.amount - got.get(t.id)) : 0;
+        const settleBtn = remain > 0.005
+          ? `<span class="ledger__hw ledger__settle-wrap"><button type="button" class="ledger__settle" data-act="ppl-settle" data-id="${esc(t.id)}" aria-label="${t.type === 'borrow' ? '還款' : '收回'}這筆${DEBT[t.type]}${t.note ? ' ' + esc(t.note) : ''} ${money(remain)}">${t.type === 'borrow' ? '還款' : '收回'}</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span>`
+          : '<span class="ledger__settle-wrap" aria-hidden="true"></span>';
+        return `<li class="ledger__tx ledger__tx--person${got.has(t.id) && got.get(t.id) >= t.amount - 0.005 ? ' is-settled' : ''}"><time>${t.date.slice(2).replaceAll('-', '/')}${t.time ? `<small>${t.time}</small>` : ''}</time>` +
         `<button type="button" class="ledger__tx-main" data-act="edit" data-id="${esc(t.id)}"><span>${DEBT[t.type]}${mark(t)}</span><small class="ledger__muted">${esc(accName(t.accountId))}${t.note ? ' · ' + esc(t.note) : ''}</small></button>` +
-        `<span class="ledger__num is-transfer">${money(t.amount)}</span><button class="ledger__x" type="button" data-act="remove" data-id="${esc(t.id)}" aria-label="刪除">×</button></li>`).join('')}</ul>` : '<p class="ledger__empty">還沒有記錄。</p>');
+        `<span class="ledger__num is-transfer">${money(t.amount)}</span>${settleBtn}<button class="ledger__x" type="button" data-act="remove" data-id="${esc(t.id)}" aria-label="刪除">×</button></li>`;
+      }).join('')}</ul><p class="ledger__hint">逐筆收回：按某一筆代墊旁邊的「收回」，只會勾那一筆。最上面的「收回」是收總額，會由最舊的開始抵。</p>` : '<p class="ledger__empty">還沒有記錄。</p>');
   }
 
   function update() {
@@ -1074,6 +1112,7 @@ export function createLedger(root, options = {}) {
   function startEdit(id) {
     const t = state.transactions.find(x => x.id === id), f = $('form');
     if (!t) return;
+    pendingSettleId = null;
     editId = id; type = DEBT[t.type] ? 'debt' : t.type;
     f.querySelector(`input[name="type"][value="${type}"]`).checked = true;
     if (type === 'debt') f.debtKind.value = t.type;
@@ -1090,7 +1129,7 @@ export function createLedger(root, options = {}) {
   }
   function endEdit() {
     const f = $('form');
-    editId = null; f.amount.value = ''; f.refund.checked = false; f.note.value = ''; f.time.value = nowTime();
+    editId = null; pendingSettleId = null; f.amount.value = ''; f.refund.checked = false; f.note.value = ''; f.time.value = nowTime();
     $('submit').textContent = '新增記錄'; $('cancel').hidden = true; f.classList.remove('is-editing'); renderNoteChips();
   }
 
@@ -1099,6 +1138,7 @@ export function createLedger(root, options = {}) {
     const card = state.accounts.find(a => a.id === id), f = $('form');
     const from = state.accounts.find(a => a.kind === 'bank') || state.accounts.find(a => a.kind !== 'credit');
     if (!card) return;
+    pendingSettleId = null;
     if (!from) return alert('請先建立一個銀行或現金帳戶，才能從那裡繳款。');
     if (editId) endEdit();
     type = 'transfer'; f.querySelector('input[name="type"][value="transfer"]').checked = true; syncForm();
@@ -1113,6 +1153,7 @@ export function createLedger(root, options = {}) {
   function startDebt(personId, kind) {
     const f = $('form'), acc = state.accounts.find(a => a.kind === 'bank') || state.accounts.find(a => a.kind !== 'credit') || state.accounts[0];
     if (!state.people.some(p => p.id === personId) || !DEBT[kind]) return;
+    pendingSettleId = null;
     if (editId) endEdit();
     type = 'debt'; f.querySelector('input[name="type"][value="debt"]').checked = true;
     f.debtKind.value = kind; syncForm(); fillPeople(personId); f.account.value = acc.id;
@@ -1123,13 +1164,34 @@ export function createLedger(root, options = {}) {
     f.amount.focus();
   }
 
+  // 逐筆收回／還款：從某一筆代墊／借出（或借入）旁邊的按鈕進來，
+  // 預填該筆剩餘金額與備註，送出時帶 settleId 綁定那一筆，回去就只有那筆打勾。
+  function startSettle(txId) {
+    const t = state.transactions.find(x => x.id === txId), f = $('form');
+    if (!t || !['lend', 'advance', 'borrow'].includes(t.type)) return;
+    const remain = round2(t.amount - (settleOf(t.personId).get(t.id) || 0));
+    if (!(remain > 0.005)) return;
+    if (editId) endEdit();
+    const kind = t.type === 'borrow' ? 'payback' : 'collect';
+    type = 'debt'; f.querySelector('input[name="type"][value="debt"]').checked = true;
+    f.debtKind.value = kind; syncForm(); fillPeople(t.personId);
+    f.account.value = state.accounts.some(a => a.id === t.accountId) ? t.accountId : (state.accounts.find(a => a.kind === 'bank') || state.accounts[0]).id;
+    f.amount.value = remain; f.date.value = today(); f.time.value = nowTime(); f.note.value = t.note || '';
+    pendingSettleId = t.id;
+    $('debtHint').hidden = false;
+    $('debtHint').textContent = `逐筆${kind === 'payback' ? '還款' : '收回'}：這筆會對應 ${t.date.slice(5).replace('-', '/')} 的${DEBT[t.type]}${t.note ? '「' + t.note + '」' : ''} ${money(t.amount)}，送出後只有那一筆會打勾。改金額可以部分${kind === 'payback' ? '還' : '收'}。`;
+    showError(''); renderNoteChips(); renderCal();
+    root.dispatchEvent(new CustomEvent('ledger:goto', { detail: 'records' }));
+    f.amount.focus();
+  }
+
   // ---------- 事件 ----------
   let skipCal = false;
   const onClick = async e => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const act = b.dataset.act;
-    if (masked && ['edit', 'acc-edit', 'budget-edit', 'ppl-rename', 'loan-new', 'loan-edit', 'loan-pay', 'inst-new', 'inst-edit'].includes(act)) return alert('金額已隱藏。請先點右上角的眼睛顯示金額，再編輯。');
+    if (masked && ['edit', 'acc-edit', 'budget-edit', 'ppl-rename', 'ppl-settle', 'loan-new', 'loan-edit', 'loan-pay', 'inst-new', 'inst-edit'].includes(act)) return alert('金額已隱藏。請先點右上角的眼睛顯示金額，再編輯。');
     if (act === 'prev' || act === 'next') {
       const [y, m] = month.split('-').map(Number), d = new Date(y, m - 1 + (act === 'next' ? 1 : -1), 1);
       setMonth(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`);
@@ -1179,6 +1241,7 @@ export function createLedger(root, options = {}) {
     else if (act === 'cat-new-save') saveCatInline();
     else if (act === 'cat-new-cancel') { $('catNew').hidden = true; fillCats(); }
     else if (act === 'ppl-act') startDebt(b.dataset.id, b.dataset.kind);
+    else if (act === 'ppl-settle') startSettle(b.dataset.id);
     else if (act === 'ppl-rename') { pplForm = b.dataset.id; renderAccounts(); focusIn('[data-form="person"] input'); }
     else if (act === 'ppl-del') {
       if (await askConfirm({ title: '刪除這個對象？', text: '有往來記錄的對象無法刪除。', okText: '刪除' })) { try { removePerson(b.dataset.id); feedback('已刪除'); } catch (err) { alert(err.message); } }
@@ -1233,7 +1296,7 @@ export function createLedger(root, options = {}) {
       if (document.activeElement === f.newcat) return saveCatInline();
       if (!ready) return showError('資料載入中，請稍候。');
       try {
-        const input = { type: type === 'debt' ? f.debtKind.value : type, personId: f.person.value, amount: f.amount.value, accountId: f.account.value, toAccountId: f.toAccount.value, category: f.category.value, date: f.date.value, time: f.time.value, note: f.note.value, refund: f.refund.checked };
+        const input = { type: type === 'debt' ? f.debtKind.value : type, personId: f.person.value, amount: f.amount.value, accountId: f.account.value, toAccountId: f.toAccount.value, category: f.category.value, date: f.date.value, time: f.time.value, note: f.note.value, refund: f.refund.checked, settleId: editId ? state.transactions.find(t => t.id === editId)?.settleId : pendingSettleId };
         if (input.type === 'transfer' && input.accountId === input.toAccountId) return showError('轉出與轉入帳戶不能相同，請選不同的帳戶。');
         if (!editId && !await overpayOk(input)) return;
         // 支出／轉出超過帳戶餘額：先警告，確認後才記（信用卡不警告，刷卡本來就是欠款；退款是扣回來，也不警告）
@@ -1246,7 +1309,7 @@ export function createLedger(root, options = {}) {
           }
         }
         const wasEdit = !!editId;
-        if (editId) { updateTransaction(editId, input); endEdit(); } else addTransaction(input);
+        if (editId) { updateTransaction(editId, input); endEdit(); } else { addTransaction(input); pendingSettleId = null; }
         f.amount.value = ''; f.refund.checked = false; f.note.value = ''; f.time.value = nowTime(); showError(''); renderNoteChips();
         feedback(wasEdit ? '已儲存修改' : '已記錄', $('submit'));
         f.amount.focus();
@@ -1301,9 +1364,9 @@ export function createLedger(root, options = {}) {
     if (e.target.name === 'date' && e.target.form?.matches('[data-form="entry"]')) { const k = e.target.value; if (k && k.slice(0, 7) !== month) setMonth(k.slice(0, 7)); else renderCal(); return; }
     if (e.target.name === 'category' && e.target.value !== '__new__') lastCat = e.target.value;
     if (e.target.matches('[data-pdue]')) { try { setPersonDue(e.target.dataset.pdue, e.target.value); } catch (err) { alert(err.message); } return; }
-    if (e.target.name === 'person' && e.target.value !== '__new__') lastPerson = e.target.value;
-    if (e.target.name === 'type') { type = e.target.value; syncForm(); }
-    else if (e.target.name === 'debtKind') syncForm();
+    if (e.target.name === 'person' && e.target.value !== '__new__') { lastPerson = e.target.value; if (pendingSettleId && state.transactions.find(t => t.id === pendingSettleId)?.personId !== e.target.value) pendingSettleId = null; }
+    if (e.target.name === 'type') { pendingSettleId = null; type = e.target.value; syncForm(); }
+    else if (e.target.name === 'debtKind') { pendingSettleId = null; syncForm(); }
     else if (e.target.name === 'person' && e.target.value === '__new__') {
       $('personNew').hidden = false; $('form').newperson.value = ''; $('form').newperson.focus();
     }

@@ -114,3 +114,9 @@
 .ledger__bar.is-peak { fill: var(--l-accent); }
 .ledger__daily line { stroke: var(--l-line); }
 .ledger__daily text { fill: var(--l-muted); font-size: 10px; }
+
+/* 往來詳情：逐筆收回／還款按鈕。固定欄寬＋中間 minmax(0,1fr) 讓備註截斷，
+   窄螢幕（390px）按鈕也不會被擠出畫面（PIN 按鈕的教訓） */
+.ledger__tx.ledger__tx--person { grid-template-columns: 3.4rem minmax(0, 1fr) auto 3.3rem 44px; gap: .35rem; }
+.ledger__settle-wrap { display: grid; min-width: 0; }
+.ledger__settle { min-height: 2.2rem; padding: .3rem .2rem; font: inherit; font-size: .85rem; font-weight: 600; white-space: nowrap; color: var(--l-on-accent); background: var(--l-accent); border: 1px solid var(--l-accent); border-radius: 999px; cursor: pointer; }
