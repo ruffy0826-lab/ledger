@@ -533,12 +533,29 @@ export function createLedger(root, options = {}) {
     if (instOpen === id) instOpen = null;
     instForm = null; update(); persist();   // 已確認的支出會保留
   }
+  // 標記某一期已繳款：不用等到期日，提前繳了就直接按。
+  // 提前繳款用「今天」記成一筆支出（錢是今天出去的，信用卡也會進本期帳單）；
+  // 到期後才按的，維持舊行為用到期日記。已繳過的期數再按不會重複記。
   function confirmInstall(id, idx, quiet) {
     const p = state.installs.find(x => x.id === id);
     idx = Number(idx);
-    if (!p || !Number.isInteger(idx) || idx < 0 || idx >= p.periods || instDone(p).has(idx)) return;
-    state.transactions.push({ id: uid(), type: 'expense', amount: p.amount, accountId: p.accountId, category: p.category, date: ymd(instDate(p, idx)), time: '', note: `${p.name} 第 ${idx + 1}/${p.periods} 期`, installId: p.id, idx, createdAt: Date.now() });
+    if (!p || !Number.isInteger(idx) || idx < 0 || idx >= p.periods || instDone(p).has(idx)) return false;
+    const due = ymd(instDate(p, idx)), early = due > today();
+    state.transactions.push({ id: uid(), type: 'expense', amount: p.amount, accountId: p.accountId, category: p.category, date: early ? today() : due, time: '', note: `${p.name} 第 ${idx + 1}/${p.periods} 期${early ? '（提前繳款）' : ''}`, installId: p.id, idx, createdAt: Date.now() });
     if (!quiet) { update(); persist(); }
+    return true;
+  }
+  // 取消已繳：把那一期記下的支出刪掉，回到未繳（按錯可以回復）。
+  // 「先前已繳」（paid0）沒有支出記錄，不走這裡，要改請編輯分期的已繳期數。
+  function unconfirmInstall(id, idx) {
+    const p = state.installs.find(x => x.id === id);
+    idx = Number(idx);
+    if (!p || !Number.isInteger(idx)) return false;
+    const before = state.transactions.length;
+    state.transactions = state.transactions.filter(t => !(t.installId === p.id && t.idx === idx));
+    if (state.transactions.length === before) return false;
+    update(); persist();
+    return true;
   }
   function getDebt() {
     const loans = state.loans.map(l => { const i = loanInfo(l); return { id: l.id, name: l.name, kind: l.kind, rate: l.rate, remaining: i.rem, left: i.plan.length, payment: i.next?.payment || 0, interest: i.next?.interest || 0, principal: i.next?.principal || 0, due: i.next ? ymd(i.next.due) : '', totalInterest: i.totalInterest }; });
@@ -677,8 +694,8 @@ export function createLedger(root, options = {}) {
   function renderPending() {
     const list = pendingInst();
     $('pending').innerHTML = !list.length ? '' :
-      `<div class="ledger__sec-head"><h3>待確認的分期付款</h3>${list.length > 1 ? '<span class="ledger__hw"><button class="ledger__link" type="button" data-act="inst-confirm-all">全部確認</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span>' : ''}</div><ul>` +
-      list.map(x => `<li class="ledger__pend"><span>${esc(x.p.name)}<small class="ledger__muted">第 ${x.i + 1}/${x.p.periods} 期 · ${mmdd(x.date)} · ${esc(accName(x.p.accountId))}</small></span><span class="ledger__num">${money(x.p.amount)}</span><span class="ledger__hw"><button class="ledger__pay" type="button" data-act="inst-confirm" data-id="${esc(x.p.id)}" data-idx="${x.i}">確認</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span></li>`).join('') + '</ul>';
+      `<div class="ledger__sec-head"><h3>待確認的分期付款</h3>${list.length > 1 ? '<span class="ledger__hw"><button class="ledger__link" type="button" data-act="inst-confirm-all">全部已繳款</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span>' : ''}</div><ul>` +
+      list.map(x => `<li class="ledger__pend"><span>${esc(x.p.name)}<small class="ledger__muted">第 ${x.i + 1}/${x.p.periods} 期 · ${mmdd(x.date)} · ${esc(accName(x.p.accountId))}</small></span><span class="ledger__num">${money(x.p.amount)}</span><span class="ledger__hw"><button class="ledger__pay" type="button" data-act="inst-confirm" data-id="${esc(x.p.id)}" data-idx="${x.i}">已繳款</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span></li>`).join('') + '</ul>';
   }
 
   function renderCatMgr() {
@@ -965,20 +982,22 @@ export function createLedger(root, options = {}) {
       `<label class="ledger__field"><span>扣款帳戶／信用卡</span><select name="iacc">${accOpts(old?.accountId || (state.accounts.find(a => a.kind === 'credit') || state.accounts[0]).id)}</select></label>` +
       `<label class="ledger__field"><span>分類</span><select name="icat">${cats.map(c => `<option value="${esc(c)}"${(old?.category || (cats.includes('購物') ? '購物' : cats[0])) === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` +
       fld('已經繳了幾期（沒有填 0）', 'ipaid', old?.paid0 || '', 'type="number" min="0" inputmode="numeric" placeholder="0"') +
-      `<p class="ledger__hint ledger__field--wide">每一期到期日，記帳頁會出現「待確認」，按一下才記成一筆支出（信用卡就記在那張卡上）。App 不會在背景自動記帳。</p>` +
+      `<p class="ledger__hint ledger__field--wide">每一期到期日，記帳頁會出現「待確認」，按「已繳款」才記成一筆支出（信用卡就記在那張卡上）。提前繳款不用等到期，到分期明細直接按那一期的「已繳款」就好。App 不會在背景自動記帳。</p>` +
       `<p class="ledger__error" data-acc-error role="alert"></p><div class="ledger__actions"><span class="ledger__hw"><button class="ledger__btn ledger__btn--primary" type="submit">儲存</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span><button class="ledger__btn" type="button" data-act="inst-formcancel">取消</button></div></form>`;
   }
   function instDetail(p) {
     const done = instDone(p), conf = new Set(state.transactions.filter(t => t.installId === p.id).map(t => t.idx)), t0 = midnight(), left = p.periods - done.size;
     const rows = Array.from({ length: p.periods }, (_, k) => {
       const d = instDate(p, k), isDone = done.has(k), due = !isDone && d <= t0;
-      const st = isDone ? (conf.has(k) ? '已記帳' : '先前已繳') : due ? `<span class="ledger__hw"><button class="ledger__pay" type="button" data-act="inst-confirm" data-id="${esc(p.id)}" data-idx="${k}">確認</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span>` : '尚未到期';
-      return `<li><time>${dstr(d).slice(2)}</time><span class="ledger__muted">第 ${k + 1}/${p.periods} 期 · ${st}</span><span class="ledger__num${isDone ? ' is-transfer' : ''}">${money(p.amount)}</span></li>`;
+      const st = isDone
+        ? (conf.has(k) ? `已繳款 <button class="ledger__link ledger__unpay" type="button" data-act="inst-unconfirm" data-id="${esc(p.id)}" data-idx="${k}">取消</button>` : '先前已繳')
+        : `${due ? '到期未繳' : '尚未到期'} <span class="ledger__hw"><button class="ledger__pay" type="button" data-act="inst-confirm" data-id="${esc(p.id)}" data-idx="${k}">已繳款</button><label class="ledger__hpad" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span>`;
+      return `<li><time>${dstr(d).slice(2)}</time><span class="ledger__muted ledger__instst">第 ${k + 1}/${p.periods} 期 · ${st}</span><span class="ledger__num${isDone ? ' is-transfer' : ''}">${money(p.amount)}</span></li>`;
     }).join('');
     return `<div class="ledger__sec-head"><button class="ledger__link" type="button" data-act="inst-back">‹ 貸款</button><span class="ledger__links"><button class="ledger__link" type="button" data-act="inst-edit" data-id="${esc(p.id)}">編輯</button><button class="ledger__link ledger__link--danger" type="button" data-act="inst-del" data-id="${esc(p.id)}">刪除</button></span></div>` +
       `<div class="ledger__person"><h3>${esc(p.name)}</h3><p class="ledger__status">${left ? `還剩 <b>${left}</b> 期，共 <b>${money(round2(left * p.amount))}</b>` : '<b>已繳清</b>'}</p>` +
       `<dl class="ledger__cc-grid"><div><dt>每期金額</dt><dd>${money(p.amount)}</dd></div><div><dt>總金額</dt><dd>${money(round2(p.amount * p.periods))}</dd></div><div><dt>扣款帳戶</dt><dd>${esc(accName(p.accountId))}</dd></div><div><dt>分類</dt><dd>${esc(p.category)}</dd></div></dl></div>` +
-      `<ul class="ledger__cc-tx ledger__instlist">${rows}</ul><p class="ledger__hint">每一期確認後會各記成一筆「${esc(p.category)}」支出。刪除這筆分期不會刪掉已記的支出。</p>`;
+      `<ul class="ledger__cc-tx ledger__instlist">${rows}</ul><p class="ledger__hint">每一期按「已繳款」後會各記成一筆「${esc(p.category)}」支出，提前繳款不用等到期日，按了就用今天的日期記帳。按錯可以按「取消」回復。刪除這筆分期不會刪掉已記的支出。</p>`;
   }
 
   function renderPeople(recv, owe) {
@@ -1230,8 +1249,12 @@ export function createLedger(root, options = {}) {
     else if (act === 'inst-edit') { instForm = b.dataset.id; renderAccounts(); }
     else if (act === 'inst-formcancel') { instForm = null; renderAccounts(); }
     else if (act === 'inst-del') { if (await askConfirm({ title: '刪除這筆分期？', text: '已經確認的支出會保留。', okText: '刪除' })) { removeInstall(b.dataset.id); feedback('已刪除'); } }
-    else if (act === 'inst-confirm') { confirmInstall(b.dataset.id, b.dataset.idx); feedback('已確認', b); }
-    else if (act === 'inst-confirm-all') { pendingInst().forEach(x => confirmInstall(x.p.id, x.i, true)); update(); persist(); feedback('已全部確認'); }
+    else if (act === 'inst-confirm') { if (confirmInstall(b.dataset.id, b.dataset.idx)) feedback('已繳款', b); }
+    else if (act === 'inst-unconfirm') {
+      const p = state.installs.find(x => x.id === b.dataset.id), k = Number(b.dataset.idx);
+      if (p && await askConfirm({ title: '取消這一期的已繳款？', text: `${p.name} 第 ${k + 1}/${p.periods} 期會回到未繳，那筆 ${money(p.amount)} 支出也會刪掉。`, okText: '取消已繳', danger: false })) { if (unconfirmInstall(p.id, k)) feedback('已取消'); }
+    }
+    else if (act === 'inst-confirm-all') { pendingInst().forEach(x => confirmInstall(x.p.id, x.i, true)); update(); persist(); feedback('已全部繳款'); }
     else if (act === 'ppl-open') { personOpen = b.dataset.id; pplForm = null; renderAccounts(); scrollTo(0, 0); }
     else if (act === 'ppl-back') { personOpen = null; pplForm = null; renderAccounts(); }
     else if (act === 'ppl-add') { pplForm = 'new'; renderAccounts(); focusIn('[data-form="person"] input'); }
@@ -1424,7 +1447,7 @@ export function createLedger(root, options = {}) {
   return {
     getState: () => structuredClone(state),
     setAccountsView, openBudget, listNotes, hideNote,
-    addTransaction, updateTransaction, removeTransaction, saveAccount, removeAccount, addPerson, renamePerson, setPersonDue, removePerson, saveLoan, removeLoan, payLoan, saveInstall, removeInstall, confirmInstall, getDebt, replaceState, setBudget, setMonth, setMasked, addCategory, renameCategory, removeCategory, openCategoryManager,
+    addTransaction, updateTransaction, removeTransaction, saveAccount, removeAccount, addPerson, renamePerson, setPersonDue, removePerson, saveLoan, removeLoan, payLoan, saveInstall, removeInstall, confirmInstall, unconfirmInstall, getDebt, replaceState, setBudget, setMonth, setMasked, addCategory, renameCategory, removeCategory, openCategoryManager,
     destroy() {
       root.removeEventListener('click', onClick);
       root.removeEventListener('submit', onSubmit);
